@@ -1,9 +1,9 @@
-name: Build MILONEG VISUALS 2.0 release
+name: Build MILONEG VISUALS release
 
 on:
   push:
     tags:
-      - "v2.0"
+      - "v2.*"
 
 permissions:
   contents: write
@@ -20,6 +20,47 @@ jobs:
         with:
           python-version: "3.12"
           architecture: "x64"
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          if ($tag -notmatch '^v(2\.\d+(?:\.\d+)?)$') {
+            throw "Unsupported release tag '$tag'. Use v2.1, v2.2 or v2.1.1."
+          }
+          $version = $Matches[1]
+          $parts = @($version.Split('.'))
+          while ($parts.Count -lt 3) { $parts += '0' }
+          if ($parts.Count -gt 3) { throw "Use a version with 2 or 3 numeric parts: v2.1 or v2.1.1." }
+          $fileVersion = "$($parts[0]).$($parts[1]).$($parts[2]).0"
+          $fileTuple = "$($parts[0]), $($parts[1]), $($parts[2]), 0"
+          $zipName = "MILONEG_VISUALS_$version.zip"
+
+          # Stamp the application version into the source used for this build only.
+          $sourcePath = 'miloneg_visuals.pyw'
+          $source = [System.IO.File]::ReadAllText((Resolve-Path $sourcePath))
+          $pattern = '(?m)^APP_VERSION\s*=\s*["''][^"'']+["'']\s*$'
+          $replacement = "APP_VERSION = `"$version`""
+          $updated = [regex]::Replace($source, $pattern, $replacement, 1)
+          if ($updated -eq $source) { throw 'APP_VERSION declaration was not found or could not be updated.' }
+          [System.IO.File]::WriteAllText((Resolve-Path $sourcePath), $updated, [System.Text.UTF8Encoding]::new($false))
+
+          # Stamp the executable file properties with the same version.
+          $versionInfoPath = 'version_info.txt'
+          $versionInfo = [System.IO.File]::ReadAllText((Resolve-Path $versionInfoPath))
+          $versionInfo = [regex]::Replace($versionInfo, 'filevers=\([^)]+\)', "filevers=($fileTuple)")
+          $versionInfo = [regex]::Replace($versionInfo, 'prodvers=\([^)]+\)', "prodvers=($fileTuple)")
+          $versionInfo = [regex]::Replace($versionInfo, "StringStruct\('FileVersion', '[^']+'\)", "StringStruct('FileVersion', '$fileVersion')")
+          $versionInfo = [regex]::Replace($versionInfo, "StringStruct\('ProductVersion', '[^']+'\)", "StringStruct('ProductVersion', '$fileVersion')")
+          [System.IO.File]::WriteAllText((Resolve-Path $versionInfoPath), $versionInfo, [System.Text.UTF8Encoding]::new($false))
+
+          "app_version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "file_version=$fileVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "file_tuple=$fileTuple" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Install build dependencies
         shell: pwsh
@@ -55,15 +96,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
           if (!(Test-Path 'dist/MILONEG VISUALS/MILONEG VISUALS.exe')) { throw 'Main EXE was not produced.' }
 
-      - name: Package minimal runtime ZIP and calculate sizes
+      - name: Package runtime ZIP and calculate SHA-256
         id: package
         shell: pwsh
+        env:
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
         run: |
           New-Item -ItemType Directory -Force -Path Release, Output | Out-Null
           $files = Get-ChildItem 'dist/MILONEG VISUALS' -Recurse -File
           $uncompressedSize = [int64](($files | Measure-Object -Property Length -Sum).Sum)
-          Compress-Archive -Path 'dist/MILONEG VISUALS/*' -DestinationPath 'Release/MILONEG_VISUALS_2.0.zip' -CompressionLevel Optimal -Force
-          $hash = (Get-FileHash 'Release/MILONEG_VISUALS_2.0.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipPath = Join-Path 'Release' $env:ZIP_NAME
+          Compress-Archive -Path 'dist/MILONEG VISUALS/*' -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "extracted_size=$uncompressedSize" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
@@ -79,30 +123,33 @@ jobs:
           if (!$iscc) { throw 'Inno Setup Compiler was not found after installation.' }
           "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Build online Setup.exe with pinned ZIP hash
+      - name: Build online Setup.exe for this release
         shell: pwsh
         env:
           REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          FILE_VERSION: ${{ steps.meta.outputs.file_version }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
           ZIP_SHA256: ${{ steps.package.outputs.sha256 }}
           EXTRACTED_SIZE: ${{ steps.package.outputs.extracted_size }}
         run: |
-          $url = "https://github.com/$env:REPOSITORY/releases/download/$env:RELEASE_TAG/MILONEG_VISUALS_2.0.zip"
+          $url = "https://github.com/$env:REPOSITORY/releases/download/$env:RELEASE_TAG/$env:ZIP_NAME"
           $template = Get-Content 'Setup_MILONEG_VISUALS.iss.template' -Raw -Encoding UTF8
-          $script = $template.Replace('__RELEASE_URL__', $url).Replace('__ZIP_SHA256__', $env:ZIP_SHA256).Replace('__EXTRACTED_SIZE__', $env:EXTRACTED_SIZE)
-          if ($script.Contains('__RELEASE_URL__') -or $script.Contains('__ZIP_SHA256__') -or $script.Contains('__EXTRACTED_SIZE__')) { throw 'Setup template placeholders were not replaced.' }
+          $script = $template.Replace('__APP_VERSION__', $env:APP_VERSION).Replace('__FILE_VERSION__', $env:FILE_VERSION).Replace('__RELEASE_URL__', $url).Replace('__ZIP_SHA256__', $env:ZIP_SHA256).Replace('__EXTRACTED_SIZE__', $env:EXTRACTED_SIZE).Replace('__ARCHIVE_NAME__', $env:ZIP_NAME)
+          if ($script -match '__[A-Z_]+__') { throw 'One or more Setup template placeholders were not replaced.' }
           Set-Content 'Setup_MILONEG_VISUALS.iss' -Value $script -Encoding UTF8
           & $env:ISCC 'Setup_MILONEG_VISUALS.iss'
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
           if (!(Test-Path 'Output/MILONEG_VISUALS_Setup.exe')) { throw 'Online Setup EXE was not produced.' }
 
-      - name: Publish only end-user downloads
+      - name: Publish versioned release assets
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
-          name: MILONEG VISUALS 2.0
+          name: MILONEG VISUALS ${{ steps.meta.outputs.app_version }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            Release/MILONEG_VISUALS_2.0.zip
+            Release/${{ steps.meta.outputs.zip_name }}
             Output/MILONEG_VISUALS_Setup.exe
