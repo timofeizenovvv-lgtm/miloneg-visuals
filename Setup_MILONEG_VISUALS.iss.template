@@ -19,6 +19,8 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 WizardStyle=modern
 SetupLogging=yes
+
+; The downloaded payload is a ZIP and is extracted by Inno Setup full archive support.
 CloseApplications=yes
 RestartApplications=no
 OutputDir=Output
@@ -27,11 +29,12 @@ Compression=lzma2
 SolidCompression=yes
 WizardResizable=yes
 UninstallDisplayName=milonegvisuals {#MyAppVersion}
-VersionInfoVersion=2.10.4.0
+VersionInfoVersion=__APP_VERSION_4PART__
 VersionInfoDescription=milonegvisuals Online Setup
 VersionInfoProductName=milonegvisuals
 VersionInfoProductVersion={#MyAppVersion}
-ArchiveExtraction=enhanced/nopassword
+; ZIP is the published payload format; "full" is required for ZIP support.
+ArchiveExtraction=full
 
 SetupIconFile=assets\miloneg_star.ico
 
