@@ -42,8 +42,8 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 Source: "{tmp}\{#DistFileName}"; DestDir: "{app}"; Flags: external extractarchive recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\milonegvisuals"; Filename: "{app}\milonegvisuals.exe"; IconFilename: "{app}\assets\miloneg_star.ico"; WorkingDir: "{app}"
-Name: "{autodesktop}\milonegvisuals"; Filename: "{app}\milonegvisuals.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\miloneg_star.ico"; Tasks: desktopicon
+Name: "{autoprograms}\milonegvisuals"; Filename: "{app}\milonegvisuals.exe"; IconFilename: "{app}\_internal\assets\miloneg_star.ico"; WorkingDir: "{app}"
+Name: "{autodesktop}\milonegvisuals"; Filename: "{app}\milonegvisuals.exe"; WorkingDir: "{app}"; IconFilename: "{app}\_internal\assets\miloneg_star.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\milonegvisuals.exe"; Description: "Запустить milonegvisuals"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent

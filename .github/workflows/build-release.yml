@@ -39,7 +39,7 @@ jobs:
       - name: Build milonegvisuals.exe
         shell: pwsh
         run: |
-          $argsList = @('--noconfirm','--clean','--windowed','--onedir','--name','milonegvisuals','--icon','assets/miloneg_star.ico',
+          $argsList = @('--noconfirm','--clean','--windowed','--onedir','--contents-directory','_internal','--name','milonegvisuals','--icon','assets/miloneg_star.ico','--version-file','version_info.txt',
             '--collect-all','PySide6','--collect-all','shiboken6','--collect-all','mss',
             '--collect-all','PIL','--collect-all','pytesseract','--collect-all','numpy',
             '--collect-all','scipy','--collect-all','sounddevice','--collect-all','pycaw',
@@ -49,8 +49,9 @@ jobs:
           python -m PyInstaller @argsList
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
           if (!(Test-Path 'dist/milonegvisuals/milonegvisuals.exe')) { throw 'Main EXE was not produced.' }
-          if (!(Test-Path 'dist/milonegvisuals/assets/fonts/Comfortaa-Regular.ttf')) { throw 'Comfortaa regular font missing from build.' }
-          if (!(Test-Path 'dist/milonegvisuals/assets/fonts/Comfortaa-Bold.ttf')) { throw 'Comfortaa bold font missing from build.' }
+          if (!(Test-Path 'dist/milonegvisuals/_internal/assets/fonts/Comfortaa-Regular.ttf')) { throw 'Comfortaa regular font missing from dist/milonegvisuals/_internal/assets/fonts.' }
+          if (!(Test-Path 'dist/milonegvisuals/_internal/assets/fonts/Comfortaa-Bold.ttf')) { throw 'Comfortaa bold font missing from dist/milonegvisuals/_internal/assets/fonts.' }
+          if (!(Test-Path 'dist/milonegvisuals/_internal/assets/miloneg_star.ico')) { throw 'Star icon missing from PyInstaller _internal assets.' }
 
       - name: Package application and calculate SHA-256
         id: package
@@ -62,7 +63,7 @@ jobs:
           $zipName = "MILONEG_VISUALS_$version.zip"
           New-Item -ItemType Directory -Force -Path Release, Output | Out-Null
           Compress-Archive -Path 'dist/milonegvisuals/*' -DestinationPath "Release/$zipName" -CompressionLevel Optimal -Force
-          python -c "import sys,zipfile; p=r'Release/$zipName'; z=zipfile.ZipFile(p); bad=z.testzip(); names=set(z.namelist()); required={'milonegvisuals.exe','assets/fonts/Comfortaa-Regular.ttf','assets/fonts/Comfortaa-Bold.ttf','assets/miloneg_star.ico'}; missing=required-names; print('ZIP entries:', len(names)); print('Missing:', sorted(missing)); sys.exit(1 if bad or missing else 0)"
+          python -c "import sys,zipfile; p=r'Release/$zipName'; z=zipfile.ZipFile(p); bad=z.testzip(); names=set(z.namelist()); required={'milonegvisuals.exe','_internal/assets/fonts/Comfortaa-Regular.ttf','_internal/assets/fonts/Comfortaa-Bold.ttf','_internal/assets/miloneg_star.ico'}; missing=required-names; print('ZIP entries:', len(names)); print('Missing:', sorted(missing)); sys.exit(1 if bad or missing else 0)"
           if ($LASTEXITCODE -ne 0) { throw 'Release ZIP is invalid or required files are missing from its root.' }
           $hash = (Get-FileHash "Release/$zipName" -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
