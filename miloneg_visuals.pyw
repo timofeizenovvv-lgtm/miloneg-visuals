@@ -5,7 +5,7 @@ F7 — сбросить цвета, F8 — показать/скрыть окн�
 F11 — вернуть исходное разрешение, F10 — выход.
 """
 
-APP_VERSION = "2.10.6"
+APP_VERSION = "2.10.7"
 import ctypes
 import base64
 import hashlib
@@ -22,6 +22,7 @@ import time
 import tempfile
 import threading
 import traceback
+from types import SimpleNamespace
 from datetime import datetime
 from pathlib import Path
 
@@ -22492,11 +22493,11 @@ CONFIG = os.path.join(APP_DATA_DIR, "crosshair_config.json")
 THEME_CONFIG = os.path.join(APP_DATA_DIR, "ui_theme.json")
 
 # ---------- палитра ----------
-BG = "#0D0D0F"
-SURF = "#0D0D0F"
-SURF2 = "#17181B"
-SURF3 = "#22242A"
-LINE = "#292B30"
+BG = "#070708"
+SURF = "#111216"
+SURF2 = "#181A1F"
+SURF3 = "#262930"
+LINE = "#25272E"
 TEXT = "#E8E9EC"
 MUTED = "#92959C"
 ACCENT = "#D9DCE2"
@@ -22518,7 +22519,7 @@ def _mix_hex(a, b, amount):
 def _make_palette(theme_name="Graphite"):
     """Four restrained monochrome moods; no yellow/blue accent colors."""
     themes = {
-        "Graphite": {"BG":"#0D0D0F", "SURF":"#0D0D0F", "SURF2":"#17181B", "SURF3":"#22242A", "LINE":"#292B30", "TEXT":"#E8E9EC", "MUTED":"#92959C", "ACCENT":"#D9DCE2", "ACCENT2":"#FFFFFF", "HEAD":"#FFFFFF", "TRACK":"#34373E", "OKC":"#A8C7B5"},
+        "Graphite": {"BG":"#070708", "SURF":"#111216", "SURF2":"#181A1F", "SURF3":"#262930", "LINE":"#25272E", "TEXT":"#E8E9EC", "MUTED":"#92959C", "ACCENT":"#D9DCE2", "ACCENT2":"#FFFFFF", "HEAD":"#FFFFFF", "TRACK":"#34373E", "OKC":"#A8C7B5"},
         "Obsidian": {"BG":"#090A0C", "SURF":"#090A0C", "SURF2":"#141519", "SURF3":"#202228", "LINE":"#25272D", "TEXT":"#F0F1F3", "MUTED":"#858991", "ACCENT":"#C5CAD2", "ACCENT2":"#FFFFFF", "HEAD":"#FFFFFF", "TRACK":"#30343B", "OKC":"#A8C7B5"},
         "Slate": {"BG":"#111317", "SURF":"#111317", "SURF2":"#1B1E24", "SURF3":"#292D35", "LINE":"#343943", "TEXT":"#E7EAF0", "MUTED":"#9AA1AD", "ACCENT":"#C9D0DA", "ACCENT2":"#FFFFFF", "HEAD":"#FFFFFF", "TRACK":"#3A404A", "OKC":"#A8C7B5"},
         "Soft": {"BG":"#151619", "SURF":"#151619", "SURF2":"#202226", "SURF3":"#2B2E34", "LINE":"#383B42", "TEXT":"#F0F0F1", "MUTED":"#A5A7AC", "ACCENT":"#D7D9DE", "ACCENT2":"#FFFFFF", "HEAD":"#FFFFFF", "TRACK":"#42454C", "OKC":"#B2C9BC"},
@@ -22552,6 +22553,10 @@ def _theme_app_stylesheet():
         QLineEdit {{ background: {SURF2}; color: {TEXT}; border: 1px solid {LINE};
                      border-radius: 10px; padding: 8px 12px; selection-background-color: {ACCENT2}; }}
         QLineEdit:focus {{ border: 1px solid {ACCENT}; background: {SURF3}; }}
+        QComboBox {{ background: {SURF2}; border: 1px solid {LINE}; border-radius: 10px; padding: 4px 12px; }}
+        QSlider::groove:horizontal {{ height: 8px; background: {TRACK}; border-radius: 4px; }}
+        QSlider::sub-page:horizontal {{ background: {ACCENT2}; border-radius: 4px; }}
+        QSlider::handle:horizontal {{ background: {ACCENT2}; width: 18px; margin: -5px 0; border-radius: 9px; }}
         QToolTip {{ background: {SURF2}; color: {TEXT}; border: 1px solid {LINE}; border-radius: 6px; padding: 6px 8px; }}
         QMenu {{ background: transparent; color: {TEXT}; border: none; padding: 6px; }}
         QMenu::item {{ padding: 8px 22px 8px 12px; border: none; }}
@@ -22676,7 +22681,7 @@ GFX_PRESETS = [
 def font(size, weight=QFont.Normal, disp=False):
     f = QFont()
     f.setFamilies(FAMILIES_DISP if disp else FAMILIES)
-    f.setPointSizeF(size + (0.5 if disp else 0))
+    f.setPointSizeF(size + (0.5 if disp else 0) + (1.0 if size < 9 else 0))
     if disp:
         f.setLetterSpacing(QFont.AbsoluteSpacing, 0.3)
     f.setWeight(weight)
@@ -22922,6 +22927,47 @@ def paint_reticle(p, cx, cy, scale, st):
 
 
 # ---------- виджеты ----------
+_SCRIPT_TTF = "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I0KwTSstsE8ssgAARistsFAssgABRistsFEssgEARistsFIssgEBRistsFMssgAARystsFQssgABRystsFUssgEARystsFYssgEBRystsFcsswAAAEMrLbBYLLMAAQBDKy2wWSyzAQAAQystsFosswEBAEMrLbBbLLMAAAFDKy2wXCyzAAEBQystsF0sswEAAUMrLbBeLLMBAQFDKy2wXyyyAABFKy2wYCyyAAFFKy2wYSyyAQBFKy2wYiyyAQFFKy2wYyyyAABIKy2wZCyyAAFIKy2wZSyyAQBIKy2wZiyyAQFIKy2wZyyzAAAARCstsGgsswABAEQrLbBpLLMBAABEKy2waiyzAQEARCstsGssswAAAUQrLbBsLLMAAQFEKy2wbSyzAQABRCstsG4sswEBAUQrLbBvLLEAPCsusTABFCstsHAssQA8K7BAKy2wcSyxADwrsEErLbByLLAAFrEAPCuwQistsHMssQE8K7BAKy2wdCyxATwrsEErLbB1LLAAFrEBPCuwQistsHYssQA9Ky6xMAEUKy2wdyyxAD0rsEArLbB4LLEAPSuwQSstsHkssQA9K7BCKy2weiyxAT0rsEArLbB7LLEBPSuwQSstsHwssQE9K7BCKy2wfSyxAD4rLrEwARQrLbB+LLEAPiuwQCstsH8ssQA+K7BBKy2wgCyxAD4rsEIrLbCBLLEBPiuwQCstsIIssQE+K7BBKy2wgyyxAT4rsEIrLbCELLEAPysusTABFCstsIUssQA/K7BAKy2whiyxAD8rsEErLbCHLLEAPyuwQistsIgssQE/K7BAKy2wiSyxAT8rsEErLbCKLLEBPyuwQistsIsssgsAA0VQWLAGG7IEAgNFWCMhGyFZWUIrsAhlsAMkUHixBQEVRVgwWS0AS7gAyFJYsQEBjlmwAbkIAAgAY3CxAAdCtloAQS8iBQAqsQAHQkAMUAdHBDUJJwYZBwUKKrEAB0JADFcFSwI+Bi0EIAUFCiqxAAxCvhRAEgANgAoABoAABQALKrEAEUK+AEAAQACAAEAAQAAFAAsquQADAABEsSQBiFFYsECIWLkAAwBkRLEoAYhRWLgIAIhYuQADAABEWRuxJwGIUVi6CIAAAQRAiGNUWLkAAwAARFlZWVlZQAxSBUkCOAYpBBsFBQ4quAH/hbAEjbECAESzBWQGAEREAAAAAAAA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"
+_script_cache = []
+
+
+def _script_family():
+    if not _script_cache:
+        from PySide6.QtGui import QFontDatabase
+        from PySide6.QtCore import QByteArray
+        fid = QFontDatabase.addApplicationFontFromData(QByteArray(base64.b64decode(_SCRIPT_TTF)))
+        names = QFontDatabase.applicationFontFamilies(fid)
+        _script_cache.append(names[0] if names else "Segoe Script")
+    return _script_cache[0]
+
+
+class TileIcon(QWidget):
+    def __init__(self, side, index):
+        super().__init__()
+        self.side, self.index = side, index
+        self.setFixedSize(44, 44)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        t = 1.0 if getattr(self, "solid", False) else getattr(self.parent(), "_hover_t", 0.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(lerp(SURF3, ACCENT2, t))
+        p.drawRoundedRect(QRectF(0, 0, 44, 44), 13, 13)
+        self.side._icon(p, self.index, 22, 22, lerp(TEXT, "#0A0B0D", t))
+
+
+def _stars(p, r, count, fall=0.0):
+    p.save(); p.setPen(Qt.NoPen)
+    for i in range(1, count + 1):
+        x = r.left() + (i * 197.31) % max(1, r.width())
+        y = r.top() + (i * i * 61.7 + i * 89.3 + fall * (.5 + i % 3 * .35)) % max(1, r.height())
+        p.setBrush(QColor(255, 255, 255, 25 + i * 37 % 70))
+        d = 1.0 + (i % 3) * .6
+        p.drawEllipse(QRectF(x, y, d, d))
+    p.restore()
+
+
 class Card(QWidget):
     """Surface de contenu. Statique par défaut; interaction uniquement sur demande."""
     clicked = Signal()
@@ -22982,7 +23028,7 @@ class Card(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        radius = 12.0
+        radius = 16.0
         p.setPen(Qt.NoPen)
         if self.banner_pixmap and not self.banner_pixmap.isNull():
             clip = QPainterPath(); clip.addRoundedRect(r, radius, radius)
@@ -23002,21 +23048,39 @@ class Card(QWidget):
             p.restore()
         else:
             base = QColor(SURF2 if self.accent else SURF)
-            if self.interactive and self._hover_t > 0.001:
-                base = lerp(base, _mix_hex(base.name(), SURF3, .48), self._hover_t)
-            p.setBrush(base)
+            if self._hover_t > 0.001:
+                base = lerp(base, SURF3, self._hover_t * .6)
+            g = QLinearGradient(r.topLeft(), r.bottomLeft())
+            g.setColorAt(0, lerp(base, "#FFFFFF", .03))
+            g.setColorAt(1, base)
+            p.setBrush(g)
             p.drawRoundedRect(r, radius, radius)
+            if self.accent:
+                _stars(p, r.adjusted(12, 12, -12, -12), 70, getattr(self, "fall", 0.0))
         p.setBrush(Qt.NoBrush)
-        if self.interactive and self._hover_t > 0.001:
-            border = QColor(ACCENT2)
-            border.setAlpha(int(105 * self._hover_t))
-            p.setPen(QPen(border, 1.0))
-        else:
-            p.setPen(QPen(QColor(LINE), 1.0))
+        p.setPen(QPen(QColor(255, 255, 255, 22 + int(90 * self._hover_t)), 1.0))
         p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), radius, radius)
-        # No top sheen/stripe: the card surface stays evenly matte.
-        p.restore()
 
+
+class HeroCard(Card):
+    plain = False
+
+    def paintEvent(self, e):
+        if not self.plain:
+            super().paintEvent(e)
+
+    """Главный баннер с падающими точками; анимация идёт, только пока он виден."""
+    def __init__(self):
+        super().__init__(accent=True)
+        self.fall = 0.0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(40)
+
+    def _tick(self):
+        if self.isVisible() and not self.window().isMinimized():
+            self.fall += .8
+            self.update()
 
 
 class Btn(QAbstractButton):
@@ -23083,9 +23147,9 @@ class Btn(QAbstractButton):
         rad = min(10.0, r.height() / 2)
         if self.kind == "primary":
             # Avoid oversized pale fills: primary actions use a graphite surface and cyan edge.
-            base = lerp(SURF3, _mix_hex(SURF3, ACCENT, .16), self._h)
+            base = lerp(ACCENT2, ACCENT, self._h)
             p.setBrush(base)
-            fg = QColor(ACCENT)
+            fg = _contrast_text(ACCENT2)
             text_weight = QFont.Bold
         else:
             base = lerp(SURF2, SURF3, self._h)
@@ -23108,6 +23172,24 @@ class Btn(QAbstractButton):
         p.setPen(fg)
         p.setFont(font(self.fsize, text_weight if self.kind == "primary" else self.fweight))
         p.drawText(r, Qt.AlignCenter, self.text())
+
+
+class ShapeBtn(Btn):
+    def __init__(self, name, index):
+        super().__init__("", "ghost", 86, 9)
+        self.name, self.index = name, index
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        color = "#0A0B0D" if self._act > .15 else "#FFFFFF"
+        look = SimpleNamespace(shape=self.index, size=11, thickness=2, gap=4, color=color,
+                               outline=False, opacity=100, offset_x=0, offset_y=0, custom_pattern=None)
+        paint_reticle(p, self.width() / 2, 34, 1.3, look)
+        p.setPen(QColor(color))
+        p.setFont(font(8.5, QFont.DemiBold))
+        p.drawText(QRectF(2, self.height() - 26, self.width() - 4, 18), Qt.AlignCenter, self.name)
 
 
 class Switch(QWidget):
@@ -23247,13 +23329,13 @@ class Slider(QWidget):
         xk = x0 + f * (x1 - x0)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(TRACK))
-        p.drawRoundedRect(QRectF(x0, y - 3, x1 - x0, 6), 3, 3)
+        p.drawRoundedRect(QRectF(x0, y - 4, x1 - x0, 8), 4, 4)
         g = QLinearGradient(x0, 0, max(x0 + 1, xk), 0)
         g.setColorAt(0, QColor(ACCENT2))
         g.setColorAt(1, QColor(ACCENT))
         p.setBrush(QBrush(g))
-        p.drawRoundedRect(QRectF(x0, y - 3, max(0.0, xk - x0), 6), 3, 3)
-        r = 7 + 2 * self._k
+        p.drawRoundedRect(QRectF(x0, y - 4, max(0.0, xk - x0), 8), 4, 4)
+        r = 9 + 2 * self._k
         p.setBrush(alpha(ACCENT, int(70 * self._k)))
         p.drawEllipse(QPointF(xk, y), r + 6 * self._k, r + 6 * self._k)
         p.setBrush(QColor("#ffffff"))
@@ -24067,7 +24149,7 @@ class PresetTile(QAbstractButton):
         self._h = 0.0
         self._act = 0.0
         self._active = False
-        self.setFixedHeight(94)
+        self.setFixedHeight(128)
         self.setToolTip(f"{name}\nнасыщенность {vals[0]}% · контраст {vals[1]}% · яркость {vals[2]}%")
         self.setCursor(Qt.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -25205,7 +25287,7 @@ class Sidebar(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setFixedWidth(252)
+        self.setFixedWidth(272)
         self.setMouseTracking(True)
         self.cur = 0
         self.hov = -1
@@ -25418,7 +25500,7 @@ class Sidebar(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         s = self._scale()
-        p.fillRect(self.rect(), QColor(BG))
+        p.fillRect(self.rect(), QColor(SURF))
         p.setPen(QPen(QColor(LINE), 1))
         p.drawLine(self.width()-1, 0, self.width()-1, self.height())
 
@@ -25427,8 +25509,10 @@ class Sidebar(QWidget):
         if not star_logo.isNull():
             star_logo = star_logo.scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             p.drawPixmap(QPointF(14, 14), star_logo)
-        p.setPen(QColor(HEAD)); p.setFont(font(12.2, QFont.Bold, True))
-        p.drawText(QPointF(64, 40), "MILONEG VISUALS")
+        p.setPen(QColor(HEAD)); p.setFont(QFont(_script_family(), 25))
+        p.drawText(QPointF(64, 41), "miloneg")
+        p.setPen(QColor(MUTED)); vf = font(7.0, QFont.Bold); vf.setLetterSpacing(QFont.AbsoluteSpacing, 4); p.setFont(vf)
+        p.drawText(QPointF(68, 57), "VISUALS")
 
         visible = self._visible_indices()
         ih = max(27, int(self.IH*s))
@@ -25446,11 +25530,8 @@ class Sidebar(QWidget):
         active_y = self._y
         if active_index >= 0:
             active_rect = QRectF(13, active_y, self.width()-27, ih)
-            p.setPen(Qt.NoPen); p.setBrush(alpha(ACCENT, 24)); p.drawRoundedRect(active_rect, 9, 9)
-            p.setPen(QPen(alpha(ACCENT, 100), 1)); p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(active_rect.adjusted(.5,.5,-.5,-.5), 9, 9)
-            p.setPen(Qt.NoPen); p.setBrush(QColor(ACCENT))
-            p.drawRoundedRect(QRectF(active_rect.left(), active_rect.top()+8, 3, active_rect.height()-16), 1.5, 1.5)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(ACCENT2))
+            p.drawRoundedRect(active_rect, 10, 10)
 
         for i in visible:
             y = self.item_y(i)
@@ -25459,13 +25540,13 @@ class Sidebar(QWidget):
                 p.setPen(Qt.NoPen); p.setBrush(alpha("#FFFFFF", 8)); p.drawRoundedRect(ir, 9, 9)
             dist = abs((active_y-y) / max(1, ih+3)) if active_index >= 0 else 99
             act = max(0.0, 1.0-dist) if i == active_index else 0.0
-            color = QColor(ACCENT2 if act > .5 else (TEXT if i == self.hov else MUTED))
+            color = _contrast_text(ACCENT2) if act > .5 else QColor(TEXT if i == self.hov else MUTED)
             p.save()
             icon_cx, icon_cy = ir.left()+26, ir.center().y()
             p.translate(icon_cx, icon_cy); p.scale(.78, .78); p.translate(-icon_cx, -icon_cy)
             self._icon(p, i, icon_cx, icon_cy, color)
             p.restore()
-            p.setPen(color); p.setFont(font(8.8 if i in self.locked_indices else 9.0,
+            p.setPen(color); p.setFont(font(9.2 if i in self.locked_indices else 9.6,
                                             QFont.DemiBold if act > .5 else QFont.Medium, True))
             text_width = ir.width() - (76 if i in self.locked_indices else 52)
             text_rect = QRectF(ir.left()+50, ir.top()+1, text_width, ir.height()-2)
@@ -26779,12 +26860,11 @@ class Window(QWidget):
         title_stack = QVBoxLayout()
         title_stack.setContentsMargins(0, 0, 0, 0)
         title_stack.setSpacing(2)
-        self.title = lbl(Sidebar.ITEMS[0], 21, QFont.Bold, HEAD)
+        self.title = lbl(Sidebar.ITEMS[0], 25, QFont.Bold, HEAD)
         self.subtitle = lbl("Игровые визуалы, графика и системные инструменты", 8.5, QFont.Normal, MUTED, True)
         title_stack.addWidget(self.title)
         title_stack.addWidget(self.subtitle)
-        bar.addLayout(title_stack)
-        bar.addStretch(1)
+        bar.addLayout(title_stack, 1)
         self.theme_picker = QComboBox()
         self.theme_picker.addItems(["Graphite", "Obsidian", "Slate", "Soft"])
         self.theme_picker.setFixedWidth(126)
@@ -26805,7 +26885,16 @@ class Window(QWidget):
         cl.clicked.connect(QApplication.instance().quit)
         bar.addWidget(mn)
         bar.addWidget(cl)
-        col.addLayout(bar)
+        bar.setContentsMargins(18, 12, 14, 12)
+        self.banner = HeroCard()
+        self.banner.setFixedHeight(100)
+        self.banner.setLayout(bar)
+        self.banner_icon = TileIcon(self.side, 0)
+        self.banner_icon.solid = True
+        bar.insertWidget(0, self.banner_icon)
+        col.addSpacing(14)
+        col.addWidget(self.banner)
+        col.addSpacing(10)
 
         self.other_pool = QThreadPool(self)
         self.other_pool.setMaxThreadCount(3)
@@ -26880,13 +26969,14 @@ class Window(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(glow)
         p.drawRoundedRect(r, 18, 18)
+        _stars(p, r.adjusted(18, 18, -18, -18), 90)
 
     def _module_card(self, title, description=""):
         card = Card()
         lay = QVBoxLayout(card)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(9)
-        lay.addWidget(lbl(title, 12, QFont.DemiBold, HEAD))
+        lay.addWidget(lbl(title, 14, QFont.Bold, HEAD))
         if description:
             lay.addWidget(lbl(description, 8, QFont.Normal, MUTED, True))
         return card, lay
@@ -27664,20 +27754,18 @@ class Window(QWidget):
         root.setSpacing(10)
 
         # Hero panel: profile summary + supplied metallic star artwork.
-        hero = Card(accent=True, interactive=False)
-        hero.setMinimumHeight(238)
-        hero.setMaximumHeight(258)
+        hero = HeroCard()
+        hero.setMinimumHeight(252)
+        hero.setMaximumHeight(280)
         hero_layout = QHBoxLayout(hero)
         hero_layout.setContentsMargins(22, 15, 16, 14)
         hero_layout.setSpacing(8)
         intro = QVBoxLayout(); intro.setSpacing(5)
-        badge_row = QHBoxLayout(); badge_row.setSpacing(7)
-        badge = lbl("MILONEG VISUALS", 12.0, QFont.Bold, HEAD, True)
-        badge_row.addWidget(badge)
-        live_dot = lbl("● ONLINE", 7.2, QFont.Bold, OKC)
-        badge_row.addWidget(live_dot); badge_row.addStretch(1)
-        intro.addLayout(badge_row)
-        intro.addWidget(lbl("ROB RUN — Профиль Pro", 20, QFont.Bold, HEAD))
+        logo = QLabel("miloneg"); logo.setFont(QFont(_script_family(), 58))
+        visuals = lbl("VISUALS", 10, QFont.Bold, MUTED)
+        spaced = visuals.font(); spaced.setLetterSpacing(QFont.AbsoluteSpacing, 9); visuals.setFont(spaced)
+        intro.addWidget(logo); intro.addWidget(visuals); intro.addSpacing(8)
+        intro.addWidget(lbl("ROB RUN — Профиль Pro", 13, QFont.Bold, HEAD))
         intro.addWidget(lbl("Графика, прицел и системные инструменты — в одном центре управления.", 8.8, QFont.Normal, MUTED, True))
         intro.addStretch(1)
         action_row = QHBoxLayout(); action_row.setSpacing(8)
@@ -27713,20 +27801,19 @@ class Window(QWidget):
         ]
         metrics = QHBoxLayout(); metrics.setSpacing(8)
         for num, title, value, note, dot_color in telemetry:
-            card = Card(); card.setMinimumHeight(86); card.setMaximumHeight(98)
+            card = Card(); card.setMinimumHeight(104); card.setMaximumHeight(118)
             box = QVBoxLayout(card); box.setContentsMargins(12, 9, 12, 8); box.setSpacing(4)
-            top = QHBoxLayout(); top.addWidget(lbl(num, 7.2, QFont.Bold, ACCENT)); top.addStretch(1)
+            top = QHBoxLayout(); top.addWidget(lbl(title, 7.0, QFont.Bold, MUTED)); top.addStretch(1)
             top.addWidget(lbl("●", 7, QFont.Bold, dot_color)); box.addLayout(top)
-            box.addWidget(lbl(title, 7.0, QFont.Bold, MUTED))
-            box.addWidget(lbl(value, 10.2, QFont.Bold, HEAD))
+            box.addWidget(lbl(value, 13, QFont.Bold, HEAD))
             box.addWidget(lbl(note, 7.0, QFont.Normal, MUTED, True))
             metrics.addWidget(card, 1)
         root.addLayout(metrics)
 
         # Six working navigation tiles. Premium tiles route through the existing license gate.
-        quick_card = Card()
+        quick_card = QWidget()
         qv = QVBoxLayout(quick_card)
-        qv.setContentsMargins(13, 10, 13, 11); qv.setSpacing(7)
+        qv.setContentsMargins(0, 8, 0, 0); qv.setSpacing(10)
         head = QHBoxLayout(); head.addWidget(lbl("БЫСТРЫЙ ДОСТУП", 8, QFont.Bold, MUTED))
         head.addStretch(1); head.addWidget(lbl("РАЗДЕЛЫ MILONEG VISUALS", 7, QFont.Bold, MUTED))
         qv.addLayout(head)
@@ -27740,25 +27827,18 @@ class Window(QWidget):
         ]
         grid = QGridLayout(); grid.setHorizontalSpacing(8); grid.setVerticalSpacing(8)
         for i, (name, desc, idx) in enumerate(items):
-            tile = Card(interactive=True); tile.setMinimumHeight(64); tile.setMaximumHeight(76)
-            tv = QHBoxLayout(tile); tv.setContentsMargins(12, 8, 10, 8); tv.setSpacing(7)
-            text_col = QVBoxLayout(); text_col.setSpacing(3)
-            title = lbl(name, 9.0, QFont.DemiBold, HEAD)
-            subtitle = lbl(desc, 7.2, QFont.Normal, MUTED, True)
-            text_col.addWidget(title); text_col.addWidget(subtitle)
-            tv.addLayout(text_col, 1)
+            tile = Card(interactive=True); tile.setMinimumHeight(108); tile.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            tv = QVBoxLayout(tile); tv.setContentsMargins(16, 14, 16, 12); tv.setSpacing(3)
+            row = QHBoxLayout(); row.addWidget(TileIcon(self.side, idx)); row.addStretch(1)
             if idx in self.side.locked_indices:
-                crown = QLabel()
-                crown_pix = QPixmap(_asset_path("assets", "miloneg_crown.png"))
-                if not crown_pix.isNull(): crown.setPixmap(crown_pix.scaled(18, 16, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                else: crown.setText("♛")
-                crown.setStyleSheet("background:transparent;border:none")
-                tv.addWidget(crown, 0, Qt.AlignRight|Qt.AlignVCenter)
-            arrow = lbl("↗", 11, QFont.Bold, ACCENT)
-            tv.addWidget(arrow, 0, Qt.AlignRight|Qt.AlignVCenter)
+                row.addWidget(lbl("PRO", 8, QFont.Bold, MUTED), 0, Qt.AlignTop)
+            row.addWidget(lbl("↗", 12, QFont.Bold, ACCENT), 0, Qt.AlignTop)
+            tv.addLayout(row); tv.addStretch(1)
+            tv.addWidget(lbl(name, 12, QFont.DemiBold, HEAD))
+            tv.addWidget(lbl(desc, 8, QFont.Normal, MUTED, True))
             tile.clicked.connect(lambda page_index=idx: self.side.changed.emit(page_index))
             grid.addWidget(tile, i//3, i%3)
-        qv.addLayout(grid)
+        qv.addLayout(grid, 1)
         root.addWidget(quick_card, 1)
 
         foot = QHBoxLayout(); foot.setContentsMargins(3, 0, 2, 0)
@@ -27893,6 +27973,10 @@ class Window(QWidget):
         lang = _app_language_read()
         self.title.setText((Sidebar.ITEMS[index] if lang == "en" else titles[index]))
         self.subtitle.setText((subtitles_en if lang == "en" else subtitles_ru)[index])
+        self.banner.plain = index == 0
+        self.banner_icon.index = index
+        self.banner_icon.setVisible(index != 0)
+        self.banner.update()
 
     def on_tab(self, i):
         if self.license_manager.active:
@@ -28371,7 +28455,7 @@ class Window(QWidget):
         title_col.addWidget(lbl("Диагностика из Windows", 13, QFont.Bold, HEAD))
         title_col.addWidget(lbl("Только чтение. XMP/EXPO, канал памяти и TPM не всегда доступны через стандартный WMI.", 8.5, QFont.Normal, MUTED, True))
         head.addLayout(title_col, 1)
-        self.bios_check_btn = Btn("↻  Проверить текущие параметры", "primary", 38, 8.5, QFont.DemiBold); self.bios_check_btn.setMinimumWidth(210)
+        self.bios_check_btn = Btn("↻  Проверить текущие параметры", "primary", 38, 8.5, QFont.DemiBold); self.bios_check_btn.setMinimumWidth(262)
         self.bios_check_btn.clicked.connect(self.check_bios_parameters); head.addWidget(self.bios_check_btn); dv.addLayout(head)
         grid = QGridLayout(); grid.setHorizontalSpacing(9); grid.setVerticalSpacing(8)
         grid.setContentsMargins(0, 0, 0, 0); grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)
@@ -28726,11 +28810,11 @@ class Window(QWidget):
         lv.setSpacing(10)
         lv.addWidget(lbl("Форма прицела", 12, QFont.DemiBold))
         grid = QGridLayout()
-        grid.setSpacing(14)
+        grid.setSpacing(10)
         self.chips = []
         for i, (name, _k) in enumerate(SHAPES):
             # Plain text labels: no decorative glyphs beside crosshair names.
-            b = Btn(name, "ghost", 40, 10)
+            b = ShapeBtn(name, i)
             b.clicked.connect(lambda _=False, n=i: self.pick_shape(n))
             grid.addWidget(b, i // 5, i % 5)
             self.chips.append(b)
@@ -28832,10 +28916,9 @@ class Window(QWidget):
         preview_note_layout.addWidget(lbl("НАСТРОЙКА ЦВЕТА", 8.5, QFont.Bold, HEAD))
         preview_note_layout.addStretch(1)
         preview_note_layout.addWidget(lbl("Изображение предпросмотра отключено", 7.5, QFont.Normal, MUTED))
-        body.addWidget(preview_note)
 
         preset_card = Card()
-        preset_layout = QVBoxLayout(preset_card); preset_layout.setContentsMargins(12,9,12,9); preset_layout.setSpacing(6)
+        preset_layout = QVBoxLayout(preset_card); preset_layout.setContentsMargins(20,16,20,18); preset_layout.setSpacing(12)
         preset_head = QHBoxLayout()
         preset_head.addWidget(lbl("ГОТОВЫЕ ПРОФИЛИ", 7.8, QFont.Bold, MUTED))
         preset_head.addStretch(1)
@@ -28858,13 +28941,13 @@ class Window(QWidget):
         body.addWidget(preset_card)
 
         settings_card = Card()
-        settings_layout = QVBoxLayout(settings_card); settings_layout.setContentsMargins(12,9,12,10); settings_layout.setSpacing(8)
+        settings_layout = QVBoxLayout(settings_card); settings_layout.setContentsMargins(20,16,20,22); settings_layout.setSpacing(18)
         settings_head = QHBoxLayout()
         settings_head.addWidget(lbl("ТОНКАЯ НАСТРОЙКА", 7.8, QFont.Bold, MUTED))
         settings_head.addStretch(1)
         settings_head.addWidget(lbl("АППАРАТНОЕ ПРИМЕНЕНИЕ WINDOWS", 6.8, QFont.Bold, ACCENT))
         settings_layout.addLayout(settings_head)
-        control_grid = QGridLayout(); control_grid.setHorizontalSpacing(16); control_grid.setVerticalSpacing(8)
+        control_grid = QGridLayout(); control_grid.setHorizontalSpacing(16); control_grid.setVerticalSpacing(24)
         self.gfx_value_labels = {}
         slider_specs = [
             ("gfx_sat", "НАСЫЩЕННОСТЬ", 0, 300, st.gfx_sat),
@@ -28882,9 +28965,9 @@ class Window(QWidget):
             cell_layout.addLayout(row)
             slider = QSlider(Qt.Horizontal)
             slider.setRange(low, high); slider.setValue(value)
-            slider.setFixedHeight(24)
+            slider.setFixedHeight(30)
             slider.setStyleSheet(
-                "QSlider::groove:horizontal{height:5px;background:#303238;border-radius:3px;}"
+                "QSlider::groove:horizontal{height:8px;background:#303238;border-radius:3px;}"
                 "QSlider::sub-page:horizontal{background:#BFC3CA;border-radius:3px;}"
                 "QSlider::add-page:horizontal{background:#303238;border-radius:3px;}"
                 "QSlider::handle:horizontal{background:#F7F7F8;border:2px solid #AEB4BE;width:14px;height:14px;margin:-6px 0;border-radius:8px;}"
@@ -28894,14 +28977,8 @@ class Window(QWidget):
             self.gfx_value_labels[key] = value_label
             setattr(self, "sl_sat" if key == "gfx_sat" else "sl_con" if key == "gfx_con" else "sl_bri", slider)
             cell_layout.addWidget(slider)
-            control_grid.addWidget(cell, pos//2, pos%2)
-        profile_cell = QWidget(); profile_l = QVBoxLayout(profile_cell)
-        profile_l.setContentsMargins(0,0,0,0); profile_l.setSpacing(4)
-        profile_l.addWidget(lbl("АКТИВНЫЙ ПРОФИЛЬ", 7.2, QFont.Bold, MUTED))
-        profile_l.addWidget(lbl("Настройки применяются сразу", 9, QFont.DemiBold, HEAD))
-        profile_l.addWidget(lbl("Сохрани комбинацию в пользовательский профиль выше.", 7.5, QFont.Normal, MUTED, True))
-        control_grid.addWidget(profile_cell, 1, 1)
-        control_grid.setColumnStretch(0,1); control_grid.setColumnStretch(1,1)
+            control_grid.addWidget(cell, pos, 0)
+        control_grid.setColumnStretch(0,1)
         settings_layout.addLayout(control_grid)
         body.addWidget(settings_card)
         body.addStretch(1)
@@ -28972,17 +29049,10 @@ class Window(QWidget):
         nvhead = QHBoxLayout(); nvhead.addWidget(lbl("Настройки NVIDIA", 14, QFont.Bold, HEAD)); nvhead.addStretch(1); nvhead.addWidget(lbl("GPU / 3D", 7.5, QFont.Bold, MUTED)); nv.addLayout(nvhead)
         nv.addWidget(lbl("ПАНЕЛЬ УПРАВЛЕНИЯ NVIDIA", 8.5, QFont.Bold, HEAD))
         nv.addWidget(lbl("Профиль ROB RUN и глобальные параметры драйвера.", 8.2, QFont.Normal, MUTED, True))
-        row_a = QHBoxLayout(); row_a.setSpacing(8)
-        general_btn = Btn("Общие параметры", "ghost", 38, 8.2, QFont.DemiBold); general_btn.clicked.connect(lambda: self.show_nv_profile("general"))
-        game_btn = Btn("Профиль ROB RUN", "ghost", 38, 8.2, QFont.DemiBold); game_btn.clicked.connect(lambda: self.show_nv_profile("rob_run"))
+        row_a = QVBoxLayout(); row_a.setSpacing(8)
+        general_btn = Btn("Общие параметры", "ghost", 50, 8.2, QFont.DemiBold); general_btn.clicked.connect(lambda: self.show_nv_profile("general"))
+        game_btn = Btn("Профиль ROB RUN", "primary", 50, 8.2, QFont.DemiBold); game_btn.clicked.connect(lambda: self.show_nv_profile("rob_run"))
         row_a.addWidget(general_btn,1); row_a.addWidget(game_btn,1); nv.addLayout(row_a)
-        sep = QFrame(); sep.setFrameShape(QFrame.HLine); sep.setFixedHeight(1); sep.setStyleSheet(f"background:{LINE};border:none;"); nv.addWidget(sep)
-        potato_head = QHBoxLayout(); potato_head.addWidget(lbl("POTATO GRAPHICS", 12, QFont.Bold, HEAD)); potato_head.addStretch(1)
-        download = Btn("Скачать Inspector ↗", "primary", 36, 8)
-        download.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/Orbmu2k/nvidiaProfileInspector/releases/latest")))
-        potato_head.addWidget(download); nv.addLayout(potato_head)
-        nv.addWidget(lbl("Открой Profile Inspector → выбери профиль ROB RUN → добавь ROB RUN.exe → настрой сглаживание и фильтрацию текстур → нажми Apply changes.", 8.3, QFont.Normal, MUTED, True))
-        nv.addStretch(1)
         note = QLabel("ⓘ Не меняй «ГП рендеринга OpenGL» — это основная видеокарта.")
         note.setWordWrap(True); note.setStyleSheet(f"color:{MUTED};background:{BG};border:1px solid {LINE};border-radius:10px;padding:11px")
         nv.addWidget(note)
@@ -28990,7 +29060,7 @@ class Window(QWidget):
         # Crucial lifetime rule: populate the layout before adding it to its parent.
         columns = QHBoxLayout(); columns.setContentsMargins(0,0,0,0); columns.setSpacing(14)
         columns.addWidget(game_card, 11)
-        columns.addWidget(nvidia_card, 9)
+        columns.addWidget(nvidia_card, 7, Qt.AlignTop)
         root.addLayout(columns, 1)
         return page
 
@@ -29586,7 +29656,7 @@ Write-Host "Откат сохранённых параметров заверш�
         self.res_btns = []
         for i, (w, hh) in enumerate(RESOLUTIONS):
             ar = aspect(w, hh)
-            b = Btn(f"{w} × {hh}" + (f"   {ar}" if ar else ""), "ghost", 46, 10)
+            b = Btn(f"{w} × {hh}" + (f"\n{ar}" if ar else ""), "ghost", 72, 11)
             b.clicked.connect(lambda _=False, a=w, c=hh: self.change_res(a, c))
             grid.addWidget(b, i // 6, i % 6)
             self.res_btns.append((b, (w, hh)))

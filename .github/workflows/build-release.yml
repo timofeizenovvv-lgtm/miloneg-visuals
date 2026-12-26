@@ -21,6 +21,15 @@ jobs:
           python-version: '3.12'
           architecture: x64
 
+      - name: Validate source, fonts and installer inputs
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          python tools/validate_project.py $version
+          if ($LASTEXITCODE -ne 0) { throw 'Project validation failed.' }
+
       - name: Install build dependencies
         shell: pwsh
         run: |
@@ -35,13 +44,13 @@ jobs:
             '--collect-all','PIL','--collect-all','pytesseract','--collect-all','numpy',
             '--collect-all','scipy','--collect-all','sounddevice','--collect-all','pycaw',
             '--collect-all','comtypes','--hidden-import','winreg','--hidden-import','comtypes.client',
-            '--hidden-import','comtypes.stream')
-          if (Test-Path 'version_info.txt') { $argsList += @('--version-file','version_info.txt') }
-          if (Test-Path 'assets') { $argsList += @('--add-data','assets;assets') }
+            '--hidden-import','comtypes.stream','--add-data','assets;assets')
           $argsList += 'miloneg_visuals.pyw'
           python -m PyInstaller @argsList
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
           if (!(Test-Path 'dist/milonegvisuals/milonegvisuals.exe')) { throw 'Main EXE was not produced.' }
+          if (!(Test-Path 'dist/milonegvisuals/assets/fonts/Comfortaa-Regular.ttf')) { throw 'Comfortaa regular font missing from build.' }
+          if (!(Test-Path 'dist/milonegvisuals/assets/fonts/Comfortaa-Bold.ttf')) { throw 'Comfortaa bold font missing from build.' }
 
       - name: Package application and calculate SHA-256
         id: package
@@ -52,11 +61,9 @@ jobs:
           $version = $env:RELEASE_TAG.TrimStart('v')
           $zipName = "MILONEG_VISUALS_$version.zip"
           New-Item -ItemType Directory -Force -Path Release, Output | Out-Null
-          if (Test-Path 'README_RUNTIME_2.0.txt') { Copy-Item README_RUNTIME_2.0.txt 'dist/milonegvisuals/README_RUNTIME.txt' -Force }
           Compress-Archive -Path 'dist/milonegvisuals/*' -DestinationPath "Release/$zipName" -CompressionLevel Optimal -Force
-          # Verify the exact archive layout expected by Inno Setup before publishing.
-          python -c "import sys,zipfile; p=r'Release/$zipName'; z=zipfile.ZipFile(p); bad=z.testzip(); names=set(z.namelist()); required={'milonegvisuals.exe'}; missing=required-names; print('ZIP entries:', len(names)); print('EXE at archive root:', 'milonegvisuals.exe' in names); sys.exit(1 if bad or missing else 0)"
-          if ($LASTEXITCODE -ne 0) { throw 'Release ZIP is invalid or milonegvisuals.exe is not at the archive root.' }
+          python -c "import sys,zipfile; p=r'Release/$zipName'; z=zipfile.ZipFile(p); bad=z.testzip(); names=set(z.namelist()); required={'milonegvisuals.exe','assets/fonts/Comfortaa-Regular.ttf','assets/fonts/Comfortaa-Bold.ttf','assets/miloneg_star.ico'}; missing=required-names; print('ZIP entries:', len(names)); print('Missing:', sorted(missing)); sys.exit(1 if bad or missing else 0)"
+          if ($LASTEXITCODE -ne 0) { throw 'Release ZIP is invalid or required files are missing from its root.' }
           $hash = (Get-FileHash "Release/$zipName" -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

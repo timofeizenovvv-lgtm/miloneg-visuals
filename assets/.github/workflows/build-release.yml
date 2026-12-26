@@ -1,0 +1,108 @@
+name: Build MILONEG VISUALS release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Validate source, fonts and installer inputs
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          python tools/validate_project.py $version
+          if ($LASTEXITCODE -ne 0) { throw 'Project validation failed.' }
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: Build milonegvisuals.exe
+        shell: pwsh
+        run: |
+          $argsList = @('--noconfirm','--clean','--windowed','--onedir','--name','milonegvisuals','--icon','assets/miloneg_star.ico',
+            '--collect-all','PySide6','--collect-all','shiboken6','--collect-all','mss',
+            '--collect-all','PIL','--collect-all','pytesseract','--collect-all','numpy',
+            '--collect-all','scipy','--collect-all','sounddevice','--collect-all','pycaw',
+            '--collect-all','comtypes','--hidden-import','winreg','--hidden-import','comtypes.client',
+            '--hidden-import','comtypes.stream','--add-data','assets;assets')
+          $argsList += 'miloneg_visuals.pyw'
+          python -m PyInstaller @argsList
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
+          if (!(Test-Path 'dist/milonegvisuals/milonegvisuals.exe')) { throw 'Main EXE was not produced.' }
+          if (!(Test-Path 'dist/milonegvisuals/assets/fonts/Comfortaa-Regular.ttf')) { throw 'Comfortaa regular font missing from build.' }
+          if (!(Test-Path 'dist/milonegvisuals/assets/fonts/Comfortaa-Bold.ttf')) { throw 'Comfortaa bold font missing from build.' }
+
+      - name: Package application and calculate SHA-256
+        id: package
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          $zipName = "MILONEG_VISUALS_$version.zip"
+          New-Item -ItemType Directory -Force -Path Release, Output | Out-Null
+          Compress-Archive -Path 'dist/milonegvisuals/*' -DestinationPath "Release/$zipName" -CompressionLevel Optimal -Force
+          python -c "import sys,zipfile; p=r'Release/$zipName'; z=zipfile.ZipFile(p); bad=z.testzip(); names=set(z.namelist()); required={'milonegvisuals.exe','assets/fonts/Comfortaa-Regular.ttf','assets/fonts/Comfortaa-Bold.ttf','assets/miloneg_star.ico'}; missing=required-names; print('ZIP entries:', len(names)); print('Missing:', sorted(missing)); sys.exit(1 if bad or missing else 0)"
+          if ($LASTEXITCODE -ne 0) { throw 'Release ZIP is invalid or required files are missing from its root.' }
+          $hash = (Get-FileHash "Release/$zipName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "app_version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          $candidates = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe','C:\Program Files\Inno Setup 6\ISCC.exe')
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (!$iscc) { throw 'Inno Setup Compiler was not found.' }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build online Setup.exe
+        shell: pwsh
+        env:
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          ZIP_SHA256: ${{ steps.package.outputs.sha256 }}
+          ZIP_NAME: ${{ steps.package.outputs.zip_name }}
+          APP_VERSION: ${{ steps.package.outputs.app_version }}
+        run: |
+          $url = "https://github.com/$env:REPOSITORY/releases/download/$env:RELEASE_TAG/$env:ZIP_NAME"
+          $template = Get-Content 'Setup_MILONEG_VISUALS.iss.template' -Raw -Encoding UTF8
+          $script = $template.Replace('__RELEASE_URL__',$url).Replace('__ZIP_SHA256__',$env:ZIP_SHA256).Replace('__ZIP_FILE_NAME__',$env:ZIP_NAME).Replace('__APP_VERSION__',$env:APP_VERSION).Replace('__APP_VERSION_4PART__',($env:APP_VERSION + '.0'))
+          if ($script -match '__[A-Z_]+__') { throw 'Setup template placeholders were not replaced.' }
+          Set-Content 'Setup_MILONEG_VISUALS.iss' -Value $script -Encoding UTF8
+          & $env:ISCC 'Setup_MILONEG_VISUALS.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
+          if (!(Test-Path 'Output/milonegvisuals_Setup.exe')) { throw 'Setup EXE was not produced.' }
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: MILONEG VISUALS ${{ steps.package.outputs.app_version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            Release/${{ steps.package.outputs.zip_name }}
+            Output/milonegvisuals_Setup.exe

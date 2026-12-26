@@ -1,0 +1,81 @@
+﻿#define MyAppName "milonegvisuals"
+#define MyAppVersion "__APP_VERSION__"
+#define MyAppPublisher "MILONEG"
+#define DistURL "__RELEASE_URL__"
+#define DistSHA256 "__ZIP_SHA256__"
+#define DistFileName "__ZIP_FILE_NAME__"
+
+[Setup]
+AppId={{A6AAB0D4-10C6-46AB-AB58-9C3F0B7D1E90}}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL=https://github.com
+DefaultDirName={localappdata}\Programs\milonegvisuals
+DefaultGroupName=milonegvisuals
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
+WizardStyle=modern
+SetupLogging=yes
+CloseApplications=yes
+RestartApplications=no
+OutputDir=Output
+OutputBaseFilename=milonegvisuals_Setup
+Compression=lzma2
+SolidCompression=yes
+WizardResizable=yes
+UninstallDisplayName=milonegvisuals {#MyAppVersion}
+VersionInfoVersion=__APP_VERSION_4PART__
+VersionInfoDescription=milonegvisuals Online Setup
+VersionInfoProductName=milonegvisuals
+VersionInfoProductVersion={#MyAppVersion}
+; ZIP archives require the full extraction engine (not enhanced/nopassword).
+ArchiveExtraction=full
+SetupIconFile=assets\miloneg_star.ico
+
+[Tasks]
+Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительно:"; Flags: unchecked
+
+[Files]
+Source: "{tmp}\{#DistFileName}"; DestDir: "{app}"; Flags: external extractarchive recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{autoprograms}\milonegvisuals"; Filename: "{app}\milonegvisuals.exe"; IconFilename: "{app}\assets\miloneg_star.ico"; WorkingDir: "{app}"
+Name: "{autodesktop}\milonegvisuals"; Filename: "{app}\milonegvisuals.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\miloneg_star.ico"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\milonegvisuals.exe"; Description: "Запустить milonegvisuals"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+
+[Code]
+var
+  DownloadPage: TDownloadWizardPage;
+
+function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
+begin
+  Result := True;
+end;
+
+procedure InitializeWizard;
+begin
+  DownloadPage := CreateDownloadPage('MILONEG VISUALS {#MyAppVersion}', 'Загрузка приложения с GitHub Releases. Проверка SHA-256 включена.', @OnDownloadProgress);
+  DownloadPage.ShowBaseNameInsteadOfUrl := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  DownloadPage.Clear;
+  DownloadPage.Add('{#DistURL}', '{#DistFileName}', '{#DistSHA256}');
+  DownloadPage.Show;
+  try
+    try
+      DownloadPage.Download;
+    except
+      Result := 'Не удалось скачать MILONEG VISUALS {#MyAppVersion} или проверка SHA-256 не прошла.' + #13#10 + GetExceptionMessage;
+    end;
+  finally
+    DownloadPage.Hide;
+  end;
+end;

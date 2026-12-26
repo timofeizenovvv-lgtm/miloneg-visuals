@@ -1,4 +1,4 @@
-#define MyAppName "milonegvisuals"
+﻿#define MyAppName "milonegvisuals"
 #define MyAppVersion "__APP_VERSION__"
 #define MyAppPublisher "MILONEG"
 #define DistURL "__RELEASE_URL__"
@@ -19,8 +19,6 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 WizardStyle=modern
 SetupLogging=yes
-
-; The downloaded payload is a ZIP and is extracted by Inno Setup full archive support.
 CloseApplications=yes
 RestartApplications=no
 OutputDir=Output
@@ -33,9 +31,8 @@ VersionInfoVersion=__APP_VERSION_4PART__
 VersionInfoDescription=milonegvisuals Online Setup
 VersionInfoProductName=milonegvisuals
 VersionInfoProductVersion={#MyAppVersion}
-; ZIP is the published payload format; "full" is required for ZIP support.
+; ZIP archives require the full extraction engine (not enhanced/nopassword).
 ArchiveExtraction=full
-
 SetupIconFile=assets\miloneg_star.ico
 
 [Tasks]

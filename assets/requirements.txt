@@ -1,0 +1,9 @@
+PySide6
+mss
+Pillow
+pytesseract
+numpy
+scipy
+sounddevice
+pycaw
+comtypes
