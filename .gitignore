@@ -1,9 +1,0 @@
-.build_venv/
-build/
-dist/
-Output/
-Release/
-__pycache__/
-*.pyc
-*.spec
-Setup_MILONEG_VISUALS.iss
