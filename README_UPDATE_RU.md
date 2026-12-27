@@ -1,10 +1,14 @@
-# MILONEG VISUALS — GitHub-ready project 2.10.8
+# MILONEG VISUALS — GitHub-ready project 2.10.9
 
 Этот архив подготовлен для замены файлов в корне существующего GitHub-репозитория `miloneg-visuals`.
 
 ## Что является основным исходником
 
-`miloneg_visuals.pyw` — загруженный пользователем файл `miloneg_visuals (6).pyw`. Сохранены его функции, классы, обработчики, горячие клавиши и логика. Единственное изменение в самом исходнике — `APP_VERSION` обновлён с `2.10.6` до `2.10.8`, чтобы новая публикация имела новый тег.
+`miloneg_visuals.pyw` — загруженный пользователем файл `miloneg_visuals (9).pyw`. Сохранены его функции, классы, обработчики, горячие клавиши и логика. Изменены только `APP_VERSION` и визуальные координаты пунктов бокового меню/подпись группы. Страницы, индексы, функции, сигналы и горячие клавиши не менялись.
+
+## Навигация 2.10.9
+
+Заголовок системной группы сокращён до «ОПТИМИЗАЦИЯ». Внутри неё визуальный порядок: Оптимизация ROB RUN → Оптимизация ПК → Оптимизация устройств → Оптимизация BIOS → Звук → Прочее. Внутренние индексы страниц и сигналы не изменялись.
 
 ## Шрифт
 
@@ -18,7 +22,7 @@
 - `requirements-build.txt` — зависимости для GitHub Actions / PyInstaller.
 - `.github/workflows/build-release.yml` — автоматическая сборка Windows EXE и Setup при создании тега `v*`.
 - `Setup_MILONEG_VISUALS.iss.template` — онлайн-установщик. Для ZIP используется `ArchiveExtraction=full`.
-- `version_info.txt` — версия Windows-файла 2.10.8.
+- `version_info.txt` — версия Windows-файла 2.10.9.
 - `tools/validate_project.py` — статические проверки перед сборкой.
 
 ## Загрузка в существующий репозиторий
@@ -27,7 +31,7 @@
 2. Распакуйте этот ZIP **в корень локального репозитория** `miloneg-visuals`, соглашаясь на замену одноимённых файлов.
 3. Не удаляйте скрытую папку `.git`.
 4. Откройте GitHub Desktop, проверьте список Changes, создайте commit и нажмите Push origin.
-5. На GitHub создайте Release с тегом `v2.10.8`, Target `main`.
+5. На GitHub создайте Release с тегом `v2.10.9`, Target `main`.
 6. GitHub Actions проверит исходник и ресурсы, соберёт `milonegvisuals.exe` в onedir-папке, проверит корневую структуру ZIP, соберёт `milonegvisuals_Setup.exe` и прикрепит оба файла к Release.
 7. Используйте Setup только после успешной зелёной сборки Actions.
 
@@ -45,7 +49,7 @@ pythonw.exe .\miloneg_visuals.pyw
 ## Статическая проверка
 
 ```powershell
-python tools\validate_project.py 2.10.8
+python tools\validate_project.py 2.10.9
 python -m py_compile miloneg_visuals.pyw
 ```
 

@@ -5,7 +5,7 @@ F7 — сбросить цвета, F8 — показать/скрыть окн�
 F11 — вернуть исходное разрешение, F10 — выход.
 """
 
-APP_VERSION = "2.10.8"
+APP_VERSION = "2.10.9"
 import ctypes
 import base64
 import hashlib
@@ -22362,7 +22362,7 @@ class LicenseManager:
     def __init__(self):
         self.payload = None
         self.code = ""
-        self.status = "Бесплатная версия · доступны Главная, Графика и Прицелы"
+        self.status = "Бесплатная версия · доступны Главная, Прицелы, Графика и Разрешение"
         self.last_checked = 0
         self.expiration_pending = os.path.isfile(LICENSE_EXPIRED_FLAG_PATH)
         self.expiration_reason = "Срок действия ключа истёк." if self.expiration_pending else ""
@@ -22401,7 +22401,7 @@ class LicenseManager:
         if not os.path.isfile(LICENSE_STATE_PATH):
             self.payload = None
             if not self.expiration_pending:
-                self.status = "Бесплатная версия · доступны Главная, Графика и Прицелы"
+                self.status = "Бесплатная версия · доступны Главная, Прицелы, Графика и Разрешение"
             return False
         try:
             saved = _license_load_state()
@@ -23186,7 +23186,7 @@ class ShapeBtn(Btn):
         color = "#0A0B0D" if self._act > .15 else "#FFFFFF"
         look = SimpleNamespace(shape=self.index, size=11, thickness=2, gap=4, color=color,
                                outline=False, opacity=100, offset_x=0, offset_y=0, custom_pattern=None)
-        paint_reticle(p, self.width() / 2, 34, 1.3, look)
+        paint_reticle(p, self.width() / 2, (self.height() - 22) / 2, 1.3, look)
         p.setPen(QColor(color))
         p.setFont(font(8.5, QFont.DemiBold))
         p.drawText(QRectF(2, self.height() - 26, self.width() - 4, 18), Qt.AlignCenter, self.name)
@@ -23896,24 +23896,90 @@ class GfxPreview(QWidget):
                 p.drawRoundedRect(QRectF(112 + i * (cw + gap), y0 + 5, cw, 30), 9, 9)
 
 
+import math
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QPolygonF, QRadialGradient
+
+
 class CyberSphere(QWidget):
-    """Brand centerpiece using the user's supplied metallic four-point star."""
+    """Живая звезда: парит, светится, блестит; вокруг летают две кометы."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(230, 190)
-        self.setMaximumWidth(340)
+        self.setMaximumWidth(420)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.star = _star_pixmap()
+        self._scaled = QPixmap()
+        self.t = 0.0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(33)
+
+    def _tick(self):
+        if self.isVisible() and not self.window().isMinimized():
+            self.t += .033
+            self.update()
+
+    def _comets(self, p, cx, cy, front):
+        rx, ry, tilt = self.width() * .40, self.height() * .15, -.28
+        for phase in (0.0, math.pi):
+            for j in range(22):
+                a = self.t * 1.1 + phase - j * .055
+                if (math.sin(a) > 0) != front:
+                    continue
+                x, y = rx * math.cos(a), ry * math.sin(a)
+                fade = 1 - j / 22
+                p.setBrush(QColor(255, 255, 255, int(235 * fade * fade)))
+                d = .8 + 2.6 * fade
+                p.drawEllipse(QPointF(cx + x * math.cos(tilt) - y * math.sin(tilt),
+                                      cy + x * math.sin(tilt) + y * math.cos(tilt)), d, d)
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setPen(Qt.NoPen)
+        cx, cy = self.width() / 2, self.height() / 2
+        radius = min(self.width(), self.height()) * .55
+        glow = QRadialGradient(QPointF(cx, cy), radius)
+        glow.setColorAt(0, QColor(255, 255, 255, int(62 + 22 * math.sin(self.t * 2))))
+        glow.setColorAt(.45, QColor(210, 220, 255, 18))
+        glow.setColorAt(1, QColor(255, 255, 255, 0))
+        p.setBrush(glow)
+        p.drawEllipse(QPointF(cx, cy), radius, radius)
+        self._comets(p, cx, cy, False)
         if not self.star.isNull():
-            target = QRectF(self.rect()).adjusted(2, 0, -2, 0)
-            scaled = self.star.scaled(target.size().toSize(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            p.drawPixmap(QPointF(target.center().x()-scaled.width()/2, target.center().y()-scaled.height()/2), scaled)
-        # No letterform fallback: if the star asset is unavailable, keep the surface clean.
+            size = QSize(self.width() - 16, self.height() - 16)
+            if self._scaled.isNull() or self._scaled.size() != self.star.size().scaled(size, Qt.KeepAspectRatio):
+                self._scaled = self.star.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            img = self._scaled
+            sweep = (self.t % 3.6) / 1.1
+            if sweep < 1:
+                img = QPixmap(self._scaled)
+                q = QPainter(img)
+                q.setCompositionMode(QPainter.CompositionMode_SourceAtop)
+                x = -img.width() * .5 + sweep * img.width() * 2
+                band = QLinearGradient(x - 34, 0, x + 34, 30)
+                band.setColorAt(0, QColor(255, 255, 255, 0))
+                band.setColorAt(.5, QColor(255, 255, 255, 215))
+                band.setColorAt(1, QColor(255, 255, 255, 0))
+                q.fillRect(img.rect(), band)
+                q.end()
+            p.save()
+            p.translate(cx, cy + 6 * math.sin(self.t * 1.5))
+            p.scale(1 + .025 * math.sin(self.t * 2), 1 + .025 * math.sin(self.t * 2))
+            p.drawPixmap(QPointF(-img.width() / 2, -img.height() / 2), img)
+            p.restore()
+        self._comets(p, cx, cy, True)
+        for i, (fx, fy) in enumerate(((.20, .22), (.80, .18), (.86, .74), (.16, .70), (.66, .08))):
+            power = max(0.0, math.sin(self.t * 1.8 + i * 1.7)) ** 4
+            if power < .02:
+                continue
+            x, y, k = self.width() * fx, self.height() * fy, 3 + 6 * power
+            p.setBrush(QColor(255, 255, 255, int(240 * power)))
+            p.drawPolygon(QPolygonF([QPointF(x, y - k), QPointF(x + k * .18, y - k * .18), QPointF(x + k, y),
+                                     QPointF(x + k * .18, y + k * .18), QPointF(x, y + k), QPointF(x - k * .18, y + k * .18),
+                                     QPointF(x - k, y), QPointF(x - k * .18, y - k * .18)]))
 
 
 class GfxComparePreview(QWidget):
@@ -24983,68 +25049,364 @@ def _verify_input_lag_values():
     return mismatches
 
 
-def apply_input_lag_profile():
-    _ok_backup, _backup_message = _require_original_backup()
-    if not _ok_backup:
-        return False, _backup_message
+# ---------- оптимизация устройств: применить -> перечитать -> отчёт ----------
+_DQ = r"SYSTEM\CurrentControlSet\Services"
+_HVCI = r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"
+_CV = r"Software\Microsoft\Windows\CurrentVersion"
+_GPU = r"Software\Microsoft\DirectX\UserGpuPreferences"
+_USB_SUB, _USB_SET = "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226"
+_USER_GROUPS = [
+    ("Мышь: ускорение выкл., скорость 6/11", [(r"Control Panel\Mouse", n, v) for n, v in
+        (("MouseSpeed", "0"), ("MouseThreshold1", "0"), ("MouseThreshold2", "0"), ("MouseSensitivity", "10"))]),
+    ("Клавиатура: задержка 0, повтор 31", [(r"Control Panel\Keyboard", "KeyboardDelay", "0"),
+        (r"Control Panel\Keyboard", "KeyboardSpeed", "31")]),
+    ("Игровой режим включён", [(r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1),
+        (r"Software\Microsoft\GameBar", "AllowAutoGameMode", 1)]),
+    ("Фоновая запись и оверлей Game Bar выключены", [(_CV + r"\GameDVR", "AppCaptureEnabled", 0),
+        (_CV + r"\GameDVR", "HistoricalCaptureEnabled", 0), (r"System\GameConfigStore", "GameDVR_Enabled", 0),
+        (r"Software\Microsoft\GameBar", "UseNexusForGameBarEnabled", 0),
+        (r"Software\Microsoft\GameBar", "ShowStartupPanel", 0)]),
+]
 
+
+def _reg_get(hive, key, name):
+    try:
+        with winreg.OpenKey(hive, key, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+            v, t = winreg.QueryValueEx(k, name)
+            return [v, t]
+    except FileNotFoundError:
+        return None
+
+
+def _reg_set(hive, key, name, value, kind=None):
+    if kind is None:
+        kind = winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ
+    with winreg.CreateKeyEx(hive, key, 0, winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as k:
+        winreg.SetValueEx(k, name, 0, kind, value)
+
+
+def _reg_put_back(hive, key, name, old):
+    if old is not None:
+        _reg_set(hive, key, name, old[0], old[1])
+    elif _reg_get(hive, key, name) is not None:
+        with winreg.OpenKey(hive, key, 0, winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as k:
+            winreg.DeleteValue(k, name)
+
+
+def _spi(action, uparam=0, pointer=None, write=False):
+    from ctypes import wintypes
+    fn = ctypes.WinDLL("user32", use_last_error=True).SystemParametersInfoW
+    fn.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+    fn.restype = wintypes.BOOL
+    if not fn(action, uparam, pointer, 3 if write else 0):
+        raise OSError(f"Windows отклонила SystemParametersInfo 0x{action:04X} (код {ctypes.get_last_error()})")
+
+
+def _input_live(values=None):
+    """Мышь и клавиатура в текущем сеансе: [порог1, порог2, ускорение, скорость, задержка, повтор]."""
+    mouse, speed = (ctypes.c_int * 3)(), ctypes.c_int()
+    delay, rate = ctypes.c_int(), ctypes.c_uint()
+    if values is not None:
+        _spi(0x0004, 0, (ctypes.c_int * 3)(*values[:3]), True)
+        _spi(0x0071, 0, ctypes.c_void_p(values[3]), True)
+        _spi(0x0017, values[4], None, True)
+        _spi(0x000B, values[5], None, True)
+    _spi(0x0003, 0, ctypes.byref(mouse))
+    _spi(0x0070, 0, ctypes.byref(speed))
+    _spi(0x0016, 0, ctypes.byref(delay))
+    _spi(0x000A, 0, ctypes.byref(rate))
+    return list(mouse) + [speed.value, delay.value, rate.value]
+
+
+class _AccessKeys(ctypes.Structure):   # STICKYKEYS / TOGGLEKEYS
+    _fields_ = [("cbSize", ctypes.c_uint32), ("dwFlags", ctypes.c_uint32)]
+
+
+class _FilterKeys(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint32), ("dwFlags", ctypes.c_uint32)] + [
+        (n, ctypes.c_uint32) for n in ("wait", "delay", "repeat", "bounce")]
+
+
+_ACCESS = (("Залипание клавиш и Shift ×5 выключены", "sticky", _AccessKeys, 0x3A),
+           ("Фильтрация ввода и правый Shift выключены", "filter", _FilterKeys, 0x32),
+           ("Озвучивание переключателей и Num Lock выключены", "toggle", _AccessKeys, 0x34))
+
+
+def _access(struct, get_code, flags=None):
+    data = struct()
+    data.cbSize = ctypes.sizeof(struct)
+    _spi(get_code, data.cbSize, ctypes.byref(data))
+    if flags is not None:
+        data.dwFlags = flags
+        _spi(get_code + 1, data.cbSize, ctypes.byref(data), True)
+        _spi(get_code, data.cbSize, ctypes.byref(data))
+    return data.dwFlags
+
+
+def _gpu_value(old):
+    parts = [x for x in (old or "").split(";") if x and not x.startswith("SwapEffectUpgradeEnable=")]
+    return ";".join(parts + ["SwapEffectUpgradeEnable=1"]) + ";"
+
+
+def _cmd(*args):
+    r = subprocess.run(list(args), capture_output=True, timeout=90,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    text = (r.stdout + r.stderr).decode("utf-8", "replace")
+    if r.returncode:
+        raise OSError(f"{args[0]}: {text.strip()[:160] or r.returncode}")
+    return text
+
+
+def _usb_suspend():
+    found = re.findall(r"0x[0-9a-fA-F]{8}", _cmd("powercfg", "/query", "SCHEME_CURRENT", _USB_SUB, _USB_SET))
+    if len(found) < 2:
+        raise OSError("powercfg не вернул параметр USB")
+    return [int(found[-2], 16), int(found[-1], 16)]
+
+
+def _usb_suspend_set(ac, dc):
+    _cmd("powercfg", "/setacvalueindex", "SCHEME_CURRENT", _USB_SUB, _USB_SET, str(ac))
+    _cmd("powercfg", "/setdcvalueindex", "SCHEME_CURRENT", _USB_SUB, _USB_SET, str(dc))
+    _cmd("powercfg", "/setactive", "SCHEME_CURRENT")
+
+
+def _bcd(name):
+    m = re.search(rf"(?im)^{name}\s+(\S+)", _cmd("bcdedit", "/enum", "{current}"))
+    return m.group(1) if m else None
+
+
+def _bcd_yes(value):
+    return str(value).lower() in ("yes", "да", "true", "on", "1")
+
+
+def _bcd_set(name, value):
+    if value is not None:
+        _cmd("bcdedit", "/set", name, "yes" if _bcd_yes(value) else "no")
+    elif _bcd(name) is not None:
+        _cmd("bcdedit", "/deletevalue", name)
+
+
+def _hubs(want=None):
+    """{InstanceName: разрешено ли отключать} для корневых USB-концентраторов; want меняет значения."""
+    want_ps = json.dumps(want or {}).replace("'", "''")
+    script = ("$ErrorActionPreference='Stop';$w='" + want_ps + "'|ConvertFrom-Json;"
+              "$h={@(Get-CimInstance -Namespace root/wmi -ClassName MSPower_DeviceEnable|?{$_.InstanceName -like '*ROOT_HUB*'})};"
+              "foreach($d in (& $h)){$p=$w.PSObject.Properties[$d.InstanceName];"
+              "if($p){Set-CimInstance -InputObject $d -Property @{Enable=[bool]$p.Value}}};"
+              "$o=@{};foreach($d in (& $h)){$o[$d.InstanceName]=[bool]$d.Enable};$o|ConvertTo-Json -Compress")
+    out = _cmd("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+    return json.loads(out[out.index("{"):out.rindex("}") + 1])
+
+
+def _step(report, title, action):
+    try:
+        ok, note = action()
+    except Exception as e:
+        ok, note = False, str(e)
+    report.append([bool(ok), title, note])
+
+
+def _load_json(path):
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def _devopt_admin(mode, backup_path, result_path, hvci):
+    """Часть, требующая прав администратора. Пишет отчёт в result_path."""
+    report, backup = [], _load_json(backup_path)
+    lm = winreg.HKEY_LOCAL_MACHINE
+    regs = [("Очередь мыши = 20", _DQ + r"\mouclass\Parameters", "MouseDataQueueSize", 20),
+            ("Очередь клавиатуры = 20", _DQ + r"\kbdclass\Parameters", "KeyboardDataQueueSize", 20)]
+    if hvci or mode == "restore":
+        regs.append(("Целостность памяти выключена", _HVCI, "Enabled", 0))
+    reboot = "вступит в силу после перезагрузки"
+
+    def remember(key, read):
+        if key not in backup:
+            backup[key] = read()
+            _save_json(backup_path, backup)   # копия пишется ДО изменения
+        return backup[key]
+
+    for title, key, name, value in regs:
+        def act(key=key, name=name, value=value):
+            if mode == "restore":
+                if "reg:" + name not in backup:
+                    return True, "не менялось"
+                _reg_put_back(lm, key, name, backup["reg:" + name])
+                return _reg_get(lm, key, name) == backup["reg:" + name], reboot
+            remember("reg:" + name, lambda: _reg_get(lm, key, name))
+            _reg_set(lm, key, name, value)
+            return (_reg_get(lm, key, name) or [None])[0] == value, reboot
+        _step(report, title, act)
+
+    def power():
+        if mode == "restore":
+            if "usb" not in backup:
+                return True, "не менялось"
+            _usb_suspend_set(*backup["usb"])
+            return _usb_suspend() == backup["usb"], "восстановлено"
+        remember("usb", _usb_suspend)
+        _usb_suspend_set(0, 0)
+        return _usb_suspend() == [0, 0], "сеть и батарея: запрещено"
+    _step(report, "Временное отключение USB-портов запрещено", power)
+
+    def hubs():
+        if mode == "restore":
+            old = backup.get("hubs")
+            return (True, "не менялось") if not old else (_hubs(old) == old, "восстановлено")
+        old = remember("hubs", _hubs)
+        if not old:
+            return False, "корневые концентраторы с этой настройкой не найдены"
+        now = _hubs({name: False for name in old})
+        left = sum(now.values())
+        return not left, f"отключено на {len(now) - left} из {len(now)}"
+    _step(report, "Энергосбережение корневых USB-концентраторов", hubs)
+
+    for title, name, value in (("Динамический тик выключен", "disabledynamictick", "yes"),
+                               ("useplatformclock удалён", "useplatformclock", None)):
+        def act(name=name, value=value):
+            if mode == "restore":
+                if "bcd:" + name not in backup:
+                    return True, "не менялось"
+                _bcd_set(name, backup["bcd:" + name])
+                return (_bcd(name) is None) == (backup["bcd:" + name] is None), reboot
+            remember("bcd:" + name, lambda: _bcd(name))
+            _bcd_set(name, value)
+            now = _bcd(name)
+            return (now is None if value is None else _bcd_yes(now)), reboot
+        _step(report, title, act)
+    _save_json(result_path, report)
+
+
+def _run_admin_part(mode, hvci):
+    backup = os.path.join(APP_DATA_DIR, "device_admin_backup.json")
+    result = os.path.join(APP_DATA_DIR, "device_admin_result.json")
+    os.makedirs(APP_DATA_DIR, exist_ok=True)
+    if os.path.exists(result):
+        os.remove(result)
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        _devopt_admin(mode, backup, result, hvci)
+    else:
+        from ctypes import wintypes
+
+        class Info(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wintypes.HWND)] + [
+                (n, wintypes.LPCWSTR) for n in ("lpVerb", "lpFile", "lpParameters", "lpDirectory")] + [
+                ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY), ("dwHotKey", wintypes.DWORD),
+                ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+        args = ([] if getattr(sys, "frozen", False) else [os.path.abspath(__file__)]) + [
+            "--devopt-admin", mode, backup, result, "1" if hvci else "0"]
+        info = Info(cbSize=ctypes.sizeof(Info), fMask=0x40, lpVerb="runas", lpFile=sys.executable,
+                    lpParameters=subprocess.list2cmdline(args), nShow=0)
+        if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):
+            return [[False, "Настройки администратора (реестр HKLM, USB, таймеры)", "права не выданы"]]
+        k32 = ctypes.windll.kernel32
+        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.WaitForSingleObject(info.hProcess, 300000)
+        k32.CloseHandle(info.hProcess)
+    return _load_json(result) or [[False, "Настройки администратора", "процесс не вернул отчёт"]]
+
+
+def _format_report(report):
+    good = sum(1 for r in report if r[0])
+    head = f"Подтверждено проверкой: {good} из {len(report)}"
+    lines = [f"{'✓' if ok else '✗'} {title}" + (f" — {note}" if note else "") for ok, title, note in report]
+    return good == len(report), "\n".join([head] + lines)
+
+
+def apply_input_lag_profile(hvci=True):
     if not IS_WIN or winreg is None:
         return False, "Профиль доступен только в Windows."
+    cu, report = winreg.HKEY_CURRENT_USER, []
+    path = os.path.join(APP_DATA_DIR, "device_user_backup.json")
     try:
-        # Save original values once; repeated Apply must not overwrite the rollback point.
-        if not os.path.exists(INPUT_LAG_BACKUP):
-            os.makedirs(APP_DATA_DIR, exist_ok=True)
-            temp_backup = INPUT_LAG_BACKUP + ".tmp"
-            with open(temp_backup, "w", encoding="utf-8") as f:
-                json.dump(_read_hkcu_snapshot(), f, ensure_ascii=False, indent=2)
-            os.replace(temp_backup, INPUT_LAG_BACKUP)
-        changes = {
-            r"Control Panel\Mouse": {"MouseSpeed": ("0", winreg.REG_SZ), "MouseThreshold1": ("0", winreg.REG_SZ), "MouseThreshold2": ("0", winreg.REG_SZ), "MouseSensitivity": ("10", winreg.REG_SZ)},
-            r"Control Panel\Keyboard": {"KeyboardDelay": ("0", winreg.REG_SZ), "KeyboardSpeed": ("31", winreg.REG_SZ)},
-            r"Control Panel\Accessibility\StickyKeys": {"Flags": ("506", winreg.REG_SZ)},
-            r"Control Panel\Accessibility\Keyboard Response": {
-                "Flags": ("122", winreg.REG_SZ), "AutoRepeatDelay": ("200", winreg.REG_SZ),
-                "AutoRepeatRate": ("15", winreg.REG_SZ), "DelayBeforeAcceptance": ("0", winreg.REG_SZ),
-                "BounceTime": ("0", winreg.REG_SZ)},
-            r"Control Panel\Accessibility\ToggleKeys": {"Flags": ("58", winreg.REG_SZ)},
-        }
-        for subkey, values in changes.items():
-            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
-                for name, (value, kind) in values.items():
-                    winreg.SetValueEx(key, name, 0, kind, value)
-        _apply_input_lag_system_parameters()
-        _notify_input_settings_changed()
-        mismatches = _verify_input_lag_values()
-        if mismatches:
-            return False, "Часть настроек не сохранилась: " + "; ".join(mismatches)
-        return True, "Профиль применён и проверен: ускорение мыши отключено, скорость 6/11, повтор клавиш ускорен, Sticky/Filter/Toggle Keys и их горячие сочетания отключены. Перезагрузка обычно не требуется; отдельные приложения могут использовать собственный Raw Input."
+        if not os.path.exists(path):
+            regs = [[k, n, _reg_get(cu, k, n)] for _t, g in _USER_GROUPS for k, n, _v in g]
+            regs.append([_GPU, "DirectXUserGlobalSettings", _reg_get(cu, _GPU, "DirectXUserGlobalSettings")])
+            _save_json(path, {"reg": regs, "live": _input_live(),
+                              "access": {key: _access(s, code) for _t, key, s, code in _ACCESS}})
     except Exception as e:
-        return False, f"Не удалось применить профиль: {e}"
+        return False, f"Не удалось сделать резервную копию, ничего не менял: {e}"
+
+    def live():
+        want = [0, 0, 0, 10, 0, 31]
+        now = _input_live(want)
+        return now == want, "" if now == want else f"в системе {now}"
+    _step(report, "Мышь и клавиатура применены в текущем сеансе", live)
+    for title, group in _USER_GROUPS:
+        def act(group=group):
+            for key, name, value in group:
+                _reg_set(cu, key, name, value)
+            bad = [n for k, n, v in group if (_reg_get(cu, k, n) or [None])[0] != v]
+            return not bad, "не записано: " + ", ".join(bad) if bad else ""
+        _step(report, title, act)
+    for title, _key, struct, code in _ACCESS:
+        def act(struct=struct, code=code):
+            now = _access(struct, code, _access(struct, code) & ~0x5)
+            return not now & 0x5, "" if not now & 0x5 else f"флаги {now}"
+        _step(report, title, act)
+
+    def gpu():
+        name = "DirectXUserGlobalSettings"
+        want = _gpu_value((_reg_get(cu, _GPU, name) or [""])[0])
+        _reg_set(cu, _GPU, name, want)
+        return _reg_get(cu, _GPU, name)[0] == want, "после перезапуска игры"
+    _step(report, "Оптимизации для оконных игр включены", gpu)
+    try:
+        report += _run_admin_part("apply", hvci)
+    except Exception as e:
+        report.append([False, "Настройки администратора", str(e)])
+    _notify_input_settings_changed()
+    return _format_report(report)
 
 
 def restore_input_lag_profile():
     if not IS_WIN or winreg is None:
         return False, "Восстановление доступно только в Windows."
-    if not os.path.exists(INPUT_LAG_BACKUP):
-        return False, "Резервная копия не найдена. Сначала профиль должен быть применён этой программой."
-    try:
-        with open(INPUT_LAG_BACKUP, "r", encoding="utf-8") as f:
-            snapshot = json.load(f)
-        for subkey, values in snapshot.items():
-            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
-                for name, saved in values.items():
-                    if saved.get("exists"):
-                        winreg.SetValueEx(key, name, 0, int(saved["type"]), saved["value"])
-                    else:
-                        try:
-                            winreg.DeleteValue(key, name)
-                        except FileNotFoundError:
-                            pass
+    path = os.path.join(APP_DATA_DIR, "device_user_backup.json")
+    saved = _load_json(path)
+    if not saved and (old := _load_json(os.path.join(APP_DATA_DIR, "input_lag_backup.json"))):
+        for key, values in old.items():
+            for name, v in values.items():
+                _reg_put_back(winreg.HKEY_CURRENT_USER, key, name, [v["value"], v["type"]] if v.get("exists") else None)
         _notify_input_settings_changed()
-        os.remove(INPUT_LAG_BACKUP)
-        return True, "Исходные значения реестра восстановлены. Перезайди в Windows, если отдельная программа продолжает использовать старые параметры."
+        return True, "Восстановлено из копии прошлой версии. Перезайди в Windows."
+    if not saved:
+        return False, "Резервная копия не найдена: эта версия ещё не применяла настройки."
+    cu, report = winreg.HKEY_CURRENT_USER, []
+
+    def user():
+        _input_live(saved["live"])
+        for _t, key, struct, code in _ACCESS:
+            _access(struct, code, saved["access"][key])
+        for key, name, old in saved["reg"]:
+            _reg_put_back(cu, key, name, old)
+        ok = _input_live() == saved["live"] and all(_reg_get(cu, k, n) == o for k, n, o in saved["reg"])
+        return ok, ""
+    _step(report, "Настройки пользователя возвращены", user)
+    try:
+        report += _run_admin_part("restore", False)
     except Exception as e:
-        return False, f"Не удалось восстановить настройки: {e}"
+        report.append([False, "Настройки администратора", str(e)])
+    _notify_input_settings_changed()
+    ok, text = _format_report(report)
+    if ok:
+        for name in ("device_user_backup.json", "device_admin_backup.json"):
+            p = os.path.join(APP_DATA_DIR, name)
+            if os.path.exists(p):
+                os.remove(p)
+    return ok, text
 
 
 def list_usb_host_controllers():
@@ -25282,8 +25644,9 @@ class Sidebar(QWidget):
     ITEMS = ["Главная", "Прицелы", "Графика", "Оптимизация ROB RUN", "Оптимизация ПК", "Разрешение", "Прочее", "Оптимизация устройств", "Оптимизация BIOS", "Звук", "Аккаунт"]
     IH = 32
     # Visual order is grouped without changing page indices or any signal wiring.
-    _BASE_POSITIONS = {0: 140, 1: 202, 2: 238, 5: 274, 3: 329, 4: 365, 6: 401, 7: 437, 8: 473, 9: 509, 10: 565}
-    _GROUPS = [(119, "ОБЗОР"), (181, "ВИЗУАЛ И ЭКРАН"), (311, "СИСТЕМА И ПРОИЗВОДИТЕЛЬНОСТЬ"), (547, "АККАУНТ")]
+    # Optimization sequence: ROB RUN, PC, devices, BIOS, sound, other.
+    _BASE_POSITIONS = {0: 140, 1: 202, 2: 238, 5: 274, 3: 329, 4: 365, 7: 401, 8: 437, 9: 473, 6: 509, 10: 565}
+    _GROUPS = [(119, "ОБЗОР"), (181, "ВИЗУАЛ И ЭКРАН"), (311, "ОПТИМИЗАЦИЯ"), (547, "АККАУНТ")]
 
     def __init__(self):
         super().__init__()
@@ -25626,14 +25989,58 @@ class Pages(QStackedWidget):
         w = self.currentWidget()
         eff = QGraphicsOpacityEffect(w)
         w.setGraphicsEffect(eff)
-        a = QPropertyAnimation(eff, b"opacity", self)
-        a.setDuration(260)
-        a.setStartValue(0.0)
-        a.setEndValue(1.0)
-        a.setEasingCurve(QEasingCurve.OutCubic)
-        a.finished.connect(lambda: w.setGraphicsEffect(None))
-        a.start()
-        self._a = a
+        fade = QPropertyAnimation(eff, b"opacity", self)
+        fade.setDuration(300)
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(QEasingCurve.OutCubic)
+        fade.finished.connect(lambda: w.setGraphicsEffect(None))
+        slide = QPropertyAnimation(w, b"pos", self)
+        slide.setDuration(340)
+        slide.setStartValue(QPoint(0, 22))
+        slide.setEndValue(QPoint(0, 0))
+        slide.setEasingCurve(QEasingCurve.OutCubic)
+        fade.start()
+        slide.start()
+        self._a = (fade, slide)
+
+
+from PySide6.QtCore import QObject, QEvent, QPoint
+from PySide6.QtWidgets import QAbstractScrollArea, QCheckBox
+
+
+class SmoothWheel(QObject):
+    """Плавная прокрутка колесом во всех прокручиваемых областях."""
+    def eventFilter(self, obj, e):
+        if e.type() != QEvent.Wheel:
+            return False
+        area = obj.parent()
+        if not isinstance(area, QAbstractScrollArea) or obj is not area.viewport():
+            return False
+        bar, delta = area.verticalScrollBar(), e.angleDelta().y()
+        if not delta or bar.maximum() <= 0:
+            return False
+        anim = getattr(bar, "_smooth", None)
+        if anim is None:
+            anim = bar._smooth = QPropertyAnimation(bar, b"value", bar)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.setDuration(260)
+        base = anim.endValue() if anim.state() == QPropertyAnimation.Running else bar.value()
+        anim.stop()
+        anim.setStartValue(bar.value())
+        anim.setEndValue(max(bar.minimum(), min(bar.maximum(), int(base - delta * .9))))
+        anim.start()
+        return True
+
+
+def fade_window(widget, ms=260):
+    anim = QPropertyAnimation(widget, b"windowOpacity", widget)
+    anim.setDuration(ms)
+    anim.setStartValue(0.0)
+    anim.setEndValue(1.0)
+    anim.setEasingCurve(QEasingCurve.OutCubic)
+    anim.start()
+    widget._fade = anim
 
 
 # ---------- главное окно ----------
@@ -26874,9 +27281,9 @@ class Window(QWidget):
         if saved_theme in ["Graphite", "Obsidian", "Slate", "Soft"]:
             self.theme_picker.setCurrentText(saved_theme)
         self.theme_picker.currentTextChanged.connect(apply_theme)
-        bar.addWidget(self.theme_picker)
-        self.settings_btn = Btn("⚙", "ghost", 32, 12, QFont.DemiBold)
-        self.settings_btn.setFixedWidth(38)
+        self.theme_picker.hide()
+        self.settings_btn = Btn("⚙  Настройки", "ghost", 40, 9.5, QFont.DemiBold)
+        self.settings_btn.setFixedWidth(150)
         self.settings_btn.setToolTip("Настройки приложения")
         self.settings_btn.clicked.connect(self.open_settings_dialog)
         bar.addWidget(self.settings_btn)
@@ -27065,26 +27472,33 @@ class Window(QWidget):
 
     def build_license_page(self):
         page = QWidget()
-        root = QVBoxLayout(page)
-        root.setContentsMargins(2, 2, 8, 8)
-        root.setSpacing(12)
+        root = QVBoxLayout(page); root.setContentsMargins(2, 2, 8, 8); root.setSpacing(12)
 
-        hero, hl = self._module_card(
-            "АКТИВАЦИЯ MILONEG VISUALS",
-            "Бесплатно доступны «Главная», «Прицелы», «Графика» и «Разрешение». Для остальных разделов нужен персональный ключ."
-        )
-        self.license_state_label = lbl("", 9, QFont.DemiBold, TEXT, True)
-        hl.addWidget(self.license_state_label)
-        root.addWidget(hero)
+        def card(parent, stretch=0, accent=False):
+            frame = Card(accent=accent); box = QVBoxLayout(frame)
+            box.setContentsMargins(22, 18, 22, 18); box.setSpacing(10)
+            parent.addWidget(frame, stretch)
+            return box
 
-        card, cl = self._module_card(
-            "Аккаунт",
-            "Ключ выпускается под ID этого компьютера и может быть активирован только один раз."
-        )
-        device_row = QHBoxLayout()
-        device_col = QVBoxLayout()
-        device_col.setSpacing(4)
-        device_col.addWidget(lbl("ID ЭТОГО УСТРОЙСТВА", 8, QFont.DemiBold, MUTED))
+        def step(box, number, title):
+            row = QHBoxLayout(); row.setSpacing(12)
+            badge = QLabel(str(number)); badge.setFixedSize(30, 30); badge.setAlignment(Qt.AlignCenter)
+            badge.setStyleSheet("background:#FFFFFF;color:#0A0B0D;border-radius:15px;font-weight:800;")
+            row.addWidget(badge); row.addWidget(lbl(title, 11.5, QFont.Bold, HEAD), 1)
+            box.addSpacing(6); box.addLayout(row)
+
+        field = f"QLineEdit{{background:{BG};color:{TEXT};border:1px solid {LINE};border-radius:10px;padding:8px 12px;}}"
+        soft = (f"QPushButton{{background:{SURF2};color:{TEXT};border:1px solid {LINE};border-radius:10px;padding:8px 14px;font-weight:600;}}"
+                f"QPushButton:hover{{border-color:{MUTED};}}")
+
+        top = card(root, accent=True)
+        self.license_state_label = lbl("", 16, QFont.Bold, HEAD, True)
+        top.addWidget(self.license_state_label)
+        top.addWidget(lbl("Проверка подписи выполняется локально. Интернет не нужен.", 9, QFont.Normal, MUTED, True))
+
+        columns = QHBoxLayout(); columns.setSpacing(12); root.addLayout(columns, 1)
+        left = card(columns, 3)
+        step(left, 1, "Скопируй ID этого устройства")
         try:
             device_code = _license_device_code()
             self.license_device_error = ""
@@ -27094,78 +27508,63 @@ class Window(QWidget):
         self.license_device_input = QLineEdit(device_code)
         self.license_device_input.setPlaceholderText("ID устройства недоступен — проверь Windows MachineGuid")
         self.license_device_input.setReadOnly(True)
-        self.license_device_input.setMinimumHeight(38)
-        self.license_device_input.setStyleSheet(
-            "QLineEdit{background:#111111;color:#EAEAEA;border:1px solid #444444;"
-            "border-radius:8px;padding:8px;selection-background-color:#777777;}"
-        )
-        device_col.addWidget(self.license_device_input)
-        device_row.addLayout(device_col, 1)
+        self.license_device_input.setMinimumHeight(44)
+        self.license_device_input.setStyleSheet(field)
         self.license_copy_device_btn = QPushButton("Копировать ID")
-        self.license_copy_device_btn.setMinimumHeight(38)
-        self.license_copy_device_btn.setMinimumWidth(132)
+        self.license_copy_device_btn.setMinimumSize(150, 44)
         self.license_copy_device_btn.setCursor(Qt.PointingHandCursor)
-        self.license_copy_device_btn.setStyleSheet(
-            "QPushButton{background:#242424;color:#EAEAEA;border:1px solid #444444;"
-            "border-radius:8px;padding:8px 12px;font-weight:600;}"
-            "QPushButton:hover{background:#303030;border-color:#888888;}"
-        )
+        self.license_copy_device_btn.setStyleSheet(soft)
         self.license_copy_device_btn.setEnabled(bool(device_code))
         self.license_copy_device_btn.clicked.connect(self._copy_license_device_code)
-        device_row.addWidget(self.license_copy_device_btn, 0, Qt.AlignBottom)
-        cl.addLayout(device_row)
+        row = QHBoxLayout(); row.addWidget(self.license_device_input, 1); row.addWidget(self.license_copy_device_btn)
+        left.addLayout(row)
 
+        step(left, 2, "Отправь ID и получи персональный ключ")
+        left.addWidget(lbl("Ключ выпускается под ID этого компьютера и активируется только один раз.", 9, QFont.Normal, MUTED, True))
+
+        step(left, 3, "Вставь ключ и активируй")
         self.license_input = QLineEdit()
         self.license_input.setPlaceholderText("Вставь персональный ключ MVK1…")
-        self.license_input.setMinimumHeight(44)
+        self.license_input.setMinimumHeight(48)
         self.license_input.setClearButtonEnabled(True)
+        self.license_input.setStyleSheet(field)
         self.license_input.returnPressed.connect(self._activate_license)
-        cl.addWidget(self.license_input)
-
+        left.addWidget(self.license_input)
         self.license_activate_btn = QPushButton("АКТИВИРОВАТЬ КЛЮЧ")
-        self.license_activate_btn.setObjectName("licenseActivateButton")
         self.license_activate_btn.setCursor(Qt.PointingHandCursor)
-        self.license_activate_btn.setMinimumHeight(48)
-        self.license_activate_btn.setMinimumWidth(250)
-        self.license_activate_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.license_activate_btn.setMinimumHeight(52)
         self.license_activate_btn.setStyleSheet(
-            "QPushButton#licenseActivateButton{background:#EAEAEA;color:#101010;"
-            "border:1px solid #FFFFFF;border-radius:9px;padding:10px 18px;font-size:10pt;font-weight:800;}"
-            "QPushButton#licenseActivateButton:hover{background:#FFFFFF;border-color:#BFBFBF;}"
-            "QPushButton#licenseActivateButton:disabled{background:#383838;color:#AAAAAA;border-color:#555555;}"
-        )
+            "QPushButton{background:#FFFFFF;color:#0A0B0D;border:none;border-radius:12px;font-size:10pt;font-weight:800;}"
+            "QPushButton:hover{background:#D9DCE2;}"
+            "QPushButton:disabled{background:#2A2C33;color:#8F929B;}")
         self.license_activate_btn.clicked.connect(self._activate_license)
-        cl.addWidget(self.license_activate_btn)
-
+        left.addWidget(self.license_activate_btn)
         self.license_clear_btn = QPushButton("Удалить активированную лицензию")
-        self.license_clear_btn.setMinimumHeight(38)
+        self.license_clear_btn.setMinimumHeight(40)
         self.license_clear_btn.setCursor(Qt.PointingHandCursor)
-        self.license_clear_btn.setStyleSheet(
-            "QPushButton{background:#171717;color:#BBBBBB;border:1px solid #3A3A3A;"
-            "border-radius:8px;padding:8px 12px;}"
-            "QPushButton:hover{color:#FFFFFF;border-color:#888888;}"
-        )
+        self.license_clear_btn.setStyleSheet(soft)
         self.license_clear_btn.clicked.connect(self._remove_license)
-        cl.addWidget(self.license_clear_btn)
+        left.addWidget(self.license_clear_btn)
+        self.license_message = lbl("", 9, QFont.Normal, MUTED, True)
+        left.addWidget(self.license_message)
+        left.addStretch(1)
 
-        self.license_message = lbl("", 8, QFont.Normal, MUTED, True)
-        cl.addWidget(self.license_message)
-        root.addWidget(card)
-
-        details, dl = self._module_card(
-            "КАК РАБОТАЕТ ДОСТУП",
-            "Проверка подписи выполняется локально. Интернет не нужен."
-        )
-        for line in (
-            "• Бесплатно: Главная, Прицелы и Графика.",
-            "• Ключ открывает ROB RUN, Оптимизацию ПК, Разрешение, Прочее, Устройства, BIOS и Звук.",
-            "• Один ключ привязан к одному ID устройства и учитывается как использованный после активации.",
-            "• Удаление лицензии не возвращает ключ в свободное состояние.",
-            "• Для нового компьютера нужен новый ключ, выпущенный под его ID устройства."
-        ):
-            dl.addWidget(lbl(line, 8, QFont.Normal, MUTED, True))
-        root.addWidget(details)
-        root.addStretch(1)
+        right = card(columns, 2)
+        right.addWidget(lbl("Что открывает ключ", 14, QFont.Bold, HEAD))
+        for index in (0, 1, 2, 5, 3, 4, 7, 8, 9, 6):
+            premium = index in LICENSE_PREMIUM_PAGES
+            row = QHBoxLayout()
+            row.addWidget(lbl(Sidebar.ITEMS[index], 10, QFont.DemiBold, TEXT), 1)
+            tag = QLabel("С КЛЮЧОМ" if premium else "БЕСПЛАТНО")
+            tag.setFixedSize(104, 24); tag.setAlignment(Qt.AlignCenter)
+            tag.setStyleSheet(("background:#FFFFFF;color:#0A0B0D;border:none;" if premium else
+                               f"background:transparent;color:{MUTED};border:1px solid {LINE};")
+                              + "border-radius:12px;font-size:7pt;font-weight:800;")
+            row.addWidget(tag)
+            right.addLayout(row)
+        right.addStretch(1)
+        right.addWidget(lbl("Удаление лицензии не возвращает ключ в свободное состояние. Для нового компьютера нужен новый ключ.",
+                            8.5, QFont.Normal, MUTED, True))
         self._refresh_license_page()
         return page
 
@@ -27194,7 +27593,7 @@ class Window(QWidget):
             self.license_clear_btn.setVisible(True)
             self.license_message.setText("Все разделы приложения разблокированы. Повторная активация этого ключа запрещена.")
         else:
-            self.license_state_label.setText("БЕСПЛАТНАЯ ВЕРСИЯ · доступны Главная, Прицелы и Графика")
+            self.license_state_label.setText("БЕСПЛАТНАЯ ВЕРСИЯ")
             self.license_state_label.setStyleSheet("color:#AAAAAA;background:transparent;")
             self.license_input.setPlaceholderText("Вставь персональный ключ MVK1…")
             self.license_input.setEnabled(True)
@@ -27377,7 +27776,6 @@ class Window(QWidget):
         cl.addLayout(row)
         self.audio_status = lbl("Отключено · звук не перехватывается", 8, QFont.Normal, MUTED, True)
         cl.addWidget(self.audio_status)
-        root.addWidget(connection)
 
         eq, el = self._module_card("10-ПОЛОСНЫЙ ЭКВАЛАЙЗЕР",
             "Peaking biquad filters · усиление каждой полосы от −18 до +18 дБ. Изменения применяются на лету.")
@@ -27406,7 +27804,6 @@ class Window(QWidget):
         flat.clicked.connect(self._reset_audio_eq)
         preset_row.addWidget(preset); preset_row.addWidget(flat)
         el.addLayout(preset_row)
-        root.addWidget(eq)
 
         comp, cpl = self._module_card("ДИНАМИЧЕСКИЙ КОМПРЕССОР",
             "Параметры обновляются без перезапуска аудиопотока. Make-up компенсирует общую потерю уровня.")
@@ -27429,7 +27826,11 @@ class Window(QWidget):
             self.audio_comp_controls[key] = slider
             bandrow.addWidget(slider, 1); bandrow.addWidget(value_label)
             cpl.addLayout(bandrow)
-        root.addWidget(comp)
+        cpl.addStretch(1)
+        columns = QGridLayout(); columns.setSpacing(10)
+        columns.addWidget(connection, 0, 0, 1, 2); columns.addWidget(eq, 1, 0); columns.addWidget(comp, 1, 1)
+        columns.setColumnStretch(0, 1); columns.setColumnStretch(1, 1)
+        root.addLayout(columns)
         root.addWidget(lbl("Требуются Windows 10 20H1+, numpy, scipy (рекомендуется для низкой задержки), sounddevice (с WASAPI), pycaw и comtypes. Microsoft указывает build 20348 как официальный минимум для process-loopback; на build 19041–20347 приложение проверит поддержку фактическим вызовом API. При отказе покажет HRESULT.", 8, QFont.Normal, MUTED, True))
         root.addStretch(1)
         scroll.setWidget(content)
@@ -27636,13 +28037,20 @@ class Window(QWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle("Настройки MILONEG VISUALS")
         dialog.setMinimumSize(680, 480)
-        dialog.resize(760, 540)
+        dialog.resize(860, 580)
         dialog.setStyleSheet(f"QDialog{{background:{BG};color:{TEXT};}} QLabel{{background:transparent;}} QLineEdit,QComboBox{{background:{SURF2};color:{TEXT};border:1px solid {LINE};border-radius:8px;padding:8px;min-height:20px;}} QPushButton{{background:{SURF2};color:{TEXT};border:1px solid {LINE};border-radius:8px;padding:8px 12px;}} QPushButton:hover{{background:{SURF3};border-color:{ACCENT2};}}")
         layout = QVBoxLayout(dialog); layout.setContentsMargins(20,18,20,18); layout.setSpacing(10)
-        layout.addWidget(lbl("НАСТРОЙКИ", 15, QFont.Bold, HEAD))
-        layout.addWidget(lbl("Аккаунт", 9, QFont.Bold, MUTED))
-        key_row = QHBoxLayout(); key_input = QLineEdit(); key_input.setPlaceholderText("Ввести персональный ключ…"); key_input.setClearButtonEnabled(True)
-        activate = Btn("Активировать", "primary", 36, 8); activate.setFixedWidth(112)
+        layout.addWidget(lbl("НАСТРОЙКИ", 18, QFont.Bold, HEAD))
+        grid = QGridLayout(); grid.setSpacing(12)
+        def section(title, row, col):
+            card = Card(); box = QVBoxLayout(card)
+            box.setContentsMargins(18, 16, 18, 16); box.setSpacing(10)
+            box.addWidget(lbl(title, 12, QFont.Bold, HEAD))
+            grid.addWidget(card, row, col)
+            return box
+        box = section("Аккаунт", 0, 0)
+        key_input = QLineEdit(); key_input.setPlaceholderText("Ввести персональный ключ…"); key_input.setMinimumHeight(40)
+        activate = Btn("Активировать", "primary", 40, 9)
         def activate_from_settings():
             if not key_input.text().strip(): return
             if hasattr(self, "license_input"):
@@ -27650,26 +28058,33 @@ class Window(QWidget):
                 self._activate_license()
                 key_input.clear()
         activate.clicked.connect(activate_from_settings)
-        key_row.addWidget(key_input,1); key_row.addWidget(activate); layout.addLayout(key_row)
-        layout.addWidget(lbl("Язык интерфейса", 9, QFont.Bold, MUTED))
+        box.addWidget(key_input); box.addStretch(1); box.addWidget(activate)
+        box = section("Интерфейс", 0, 1)
+        box.addWidget(lbl("Язык интерфейса", 9, QFont.Bold, MUTED))
         language = QComboBox(); language.addItems(["Русский", "English"])
-        saved_lang = _app_language_read()
-        language.setCurrentIndex(1 if saved_lang == "en" else 0)
+        language.setCurrentIndex(1 if _app_language_read() == "en" else 0)
         def save_language(index):
             lang = "en" if index == 1 else "ru"
             _app_language_write(lang)
             self._apply_app_language(lang)
-        language.currentIndexChanged.connect(save_language); layout.addWidget(language)
-        layout.addWidget(lbl("Папка настроек ROB RUN", 9, QFont.Bold, MUTED))
-        folder_row = QHBoxLayout(); folder_value = QLineEdit(ROB_DIR if ROB_FOLDER_SELECTED else "Папка не выбрана")
-        folder_value.setReadOnly(True); folder_btn = Btn("Выбрать…", "ghost", 36, 8); folder_btn.setFixedWidth(100)
+        language.currentIndexChanged.connect(save_language); box.addWidget(language)
+        box.addWidget(lbl("Оформление", 9, QFont.Bold, MUTED))
+        theme = QComboBox(); theme.addItems(["Graphite", "Obsidian", "Slate", "Soft"])
+        theme.setCurrentText(self.theme_picker.currentText())
+        theme.currentTextChanged.connect(self.theme_picker.setCurrentText); box.addWidget(theme)
+        box = section("Папка настроек ROB RUN", 1, 0)
+        folder_value = QLineEdit(ROB_DIR if ROB_FOLDER_SELECTED else "Папка не выбрана")
+        folder_value.setReadOnly(True); folder_value.setMinimumHeight(40)
+        folder_btn = Btn("Выбрать…", "ghost", 40, 9)
         def choose_from_dialog():
             self.choose_rob_folder()
             folder_value.setText(ROB_DIR if ROB_FOLDER_SELECTED else "Папка не выбрана")
-        folder_btn.clicked.connect(choose_from_dialog); folder_row.addWidget(folder_value,1); folder_row.addWidget(folder_btn); layout.addLayout(folder_row)
-        layout.addWidget(lbl("Выбирай папку, в которой лежат файлы settings_steam_*.dat. Изменения ROB RUN будут записываться только туда.", 7.8, QFont.Normal, MUTED, True))
-        restore_row = QHBoxLayout(); restore_row.addWidget(lbl("ВОССТАНОВЛЕНИЕ", 8.5, QFont.Bold, MUTED)); restore_row.addStretch(1)
-        restore_all = Btn("Вернуть настройки ROB RUN", "ghost", 36, 8)
+        folder_btn.clicked.connect(choose_from_dialog)
+        box.addWidget(folder_value); box.addWidget(lbl("Выбирай папку, в которой лежат файлы settings_steam_*.dat. Изменения ROB RUN будут записываться только туда.", 8, QFont.Normal, MUTED, True))
+        box.addStretch(1); box.addWidget(folder_btn)
+        box = section("ВОССТАНОВЛЕНИЕ", 1, 1)
+        box.addWidget(lbl("Откат использует резервную копию выбранной папки игры. Если копии нет, настройки не будут изменены.", 8, QFont.Normal, MUTED, True))
+        restore_all = Btn("Вернуть настройки ROB RUN", "ghost", 40, 9)
         def restore_game_config():
             if not ROB_FOLDER_SELECTED:
                 folder_value.setText("⚠ Сначала выбери папку ROB RUN")
@@ -27679,10 +28094,11 @@ class Window(QWidget):
             if hasattr(self, "opt_log"):
                 dialog.accept()
         restore_all.clicked.connect(restore_game_config)
-        restore_row.addWidget(restore_all); layout.addLayout(restore_row)
-        layout.addWidget(lbl("Откат использует резервную копию выбранной папки игры. Если копии нет, настройки не будут изменены.", 7.6, QFont.Normal, MUTED, True))
-        footer = QHBoxLayout(); footer.addStretch(1); close = Btn("Готово", "primary", 36, 8); close.clicked.connect(dialog.accept); footer.addWidget(close); layout.addLayout(footer)
+        box.addStretch(1); box.addWidget(restore_all)
+        layout.addLayout(grid, 1)
+        footer = QHBoxLayout(); footer.addStretch(1); close = Btn("Готово", "primary", 36, 8); close.clicked.connect(dialog.accept); close.setFixedWidth(180); footer.addWidget(close); layout.addLayout(footer)
         self._apply_app_language(_app_language_read())
+        fade_window(dialog, 200)
         dialog.exec()
 
     def _apply_app_language(self, lang):
@@ -27773,10 +28189,11 @@ class Window(QWidget):
         open_game_profile.clicked.connect(lambda: self.side.changed.emit(3))
         crosshair = Btn("Настроить прицел", "ghost", 36, 8.5)
         crosshair.clicked.connect(lambda: self.side.changed.emit(1))
+        open_game_profile.setFixedWidth(190); crosshair.setFixedWidth(180)
         action_row.addWidget(open_game_profile); action_row.addWidget(crosshair); action_row.addStretch(1)
         intro.addLayout(action_row)
         hero_layout.addLayout(intro, 1)
-        orb = CyberSphere(hero); orb.setFixedSize(340, 218)
+        orb = CyberSphere(hero); orb.setFixedSize(420, 248)
         hero_layout.addWidget(orb, 0, Qt.AlignRight|Qt.AlignVCenter)
         root.addWidget(hero)
 
@@ -27799,16 +28216,21 @@ class Window(QWidget):
             ("03", "ПАРАМЕТРЫ", "Применяются сразу", "Изменения выполняются вручную", "#F59E0B"),
             ("04", "ИСХОДНЫЙ СНИМОК", "Сохранён" if has_baseline else "Не создан", "Точка возврата перед системными изменениями", OKC if has_baseline else MUTED),
         ]
-        metrics = QHBoxLayout(); metrics.setSpacing(8)
-        for num, title, value, note, dot_color in telemetry:
-            card = Card(); card.setMinimumHeight(104); card.setMaximumHeight(118)
-            box = QVBoxLayout(card); box.setContentsMargins(12, 9, 12, 8); box.setSpacing(4)
-            top = QHBoxLayout(); top.addWidget(lbl(title, 7.0, QFont.Bold, MUTED)); top.addStretch(1)
-            top.addWidget(lbl("●", 7, QFont.Bold, dot_color)); box.addLayout(top)
+        strip = Card(); strip.setFixedHeight(100)
+        metrics = QHBoxLayout(strip); metrics.setContentsMargins(20, 14, 20, 14); metrics.setSpacing(18)
+        for pos, (num, title, value, note, dot_color) in enumerate(telemetry):
+            if pos:
+                line = QWidget(); line.setFixedWidth(1); line.setAttribute(Qt.WA_StyledBackground, True)
+                line.setStyleSheet(f"background:{LINE};")
+                metrics.addWidget(line)
+            box = QVBoxLayout(); box.setSpacing(3)
+            top = QHBoxLayout(); top.setSpacing(6); top.addWidget(lbl("●", 7, QFont.Bold, dot_color))
+            top.addWidget(lbl(title, 7.0, QFont.Bold, MUTED)); top.addStretch(1); box.addLayout(top)
             box.addWidget(lbl(value, 13, QFont.Bold, HEAD))
             box.addWidget(lbl(note, 7.0, QFont.Normal, MUTED, True))
-            metrics.addWidget(card, 1)
-        root.addLayout(metrics)
+            box.addStretch(1)
+            metrics.addLayout(box, 1)
+        root.addWidget(strip)
 
         # Six working navigation tiles. Premium tiles route through the existing license gate.
         quick_card = QWidget()
@@ -28227,7 +28649,7 @@ class Window(QWidget):
         cpu_restore.clicked.connect(lambda: self._run_other_task(lambda: set_robrun_exclude_cpu0(False), "Восстанавливаю маску ROB RUN…"))
         cpu_row.addWidget(cpu_exclude, 1); cpu_row.addWidget(cpu_restore, 1)
         box.addLayout(cpu_row)
-        left_column.addWidget(card)
+        right_column.addWidget(card)
 
         card, box = self._other_card("Сеть и память", "Разовые системные действия и проверка соединения.")
         action_grid = QGridLayout()
@@ -28248,8 +28670,7 @@ class Window(QWidget):
         action_grid.addWidget(self.memory_clear_btn, 1, 0, 1, 2)
         box.addLayout(action_grid)
         box.addStretch(1)
-        left_column.addWidget(card)
-        left_column.addStretch(1)
+        left_column.addWidget(card, 1)
 
         card, box = self._other_card("Слоты конфига ROB RUN", "Резервные копии файлов settings_steam_*.dat.")
         self.slot_name = QLineEdit("Основной")
@@ -28322,8 +28743,7 @@ class Window(QWidget):
         sticky_row.addWidget(self.sticky_switch, 0, Qt.AlignLeft | Qt.AlignVCenter)
         sticky_row.addStretch(1)
         box.addWidget(sticky_row_widget)
-        right_column.addWidget(card)
-        right_column.addStretch(1)
+        right_column.addWidget(card, 1)
 
         # Обе колонки растягиваются до общей высоты доступной области.
         columns.setStretch(0, 1)
@@ -28381,6 +28801,9 @@ class Window(QWidget):
         row.addWidget(self.input_lag_restore_btn, 1)
         row.addWidget(guide_btn, 1)
         hv.addLayout(row)
+        self.device_report = lbl("", 9, QFont.Normal, TEXT, True)
+        self.device_report.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        hv.addWidget(self.device_report)
         root.addWidget(hero)
 
         grid_card = Card()
@@ -28389,10 +28812,11 @@ class Window(QWidget):
         gv.setSpacing(10)
         gv.addWidget(lbl("ЧТО ВОЙДЁТ В ПРОФИЛЬ", 10, QFont.Bold, HEAD))
         items = [
-            ("МЫШЬ", "Ускорение выключено · скорость Windows 6/11"),
-            ("КЛАВИАТУРА", "Задержка повтора 0 · скорость повтора 31"),
-            ("СПЕЦВОЗМОЖНОСТИ", "Sticky Keys · Filter Keys · Toggle Keys и горячие сочетания отключены"),
-            ("ДОПОЛНИТЕЛЬНО", "Параметры DPI и частоты опроса остаются под управлением ПО производителя"),
+            ("МЫШЬ", "Ускорение выключено · скорость 6/11 · очередь драйвера 20"),
+            ("КЛАВИАТУРА", "Задержка 0 · повтор 31 · очередь драйвера 20"),
+            ("СПЕЦВОЗМОЖНОСТИ", "Залипание, фильтрация и озвучивание переключателей вместе с горячими клавишами"),
+            ("USB И ТАЙМЕРЫ", "Без отключения USB для экономии энергии · динамический тик выключен"),
+            ("WINDOWS", "Игровой режим · без фоновой записи · оконные игры · целостность памяти по выбору"),
         ]
         for title, desc in items:
             line = QHBoxLayout()
@@ -28718,12 +29142,37 @@ class Window(QWidget):
             QMessageBox.critical(self, "Ошибка перезагрузки", str(exc))
 
     def apply_input_lag(self):
-        self._run_other_task(apply_input_lag_profile, "Сохраняю текущие параметры и применяю Input Lag…")
+        box = QMessageBox(QMessageBox.Question, "Применить оптимизацию устройств?",
+                          "Изменятся мышь, клавиатура, спецвозможности, USB-питание, таймеры и игровые параметры Windows. "
+                          "Windows спросит права администратора, после этого нужна перезагрузка.\n\n"
+                          "Очередь ввода 20 не гарантирует снижение задержки; при сильной нагрузке ввод может теряться. "
+                          "Если включён BitLocker, заранее сохрани ключ восстановления.",
+                          QMessageBox.Yes | QMessageBox.No, self)
+        check = QCheckBox("Отключить «Целостность памяти» (снижает защиту Windows от вредоносных драйверов)")
+        check.setChecked(True)
+        box.setCheckBox(check)
+        if box.exec() == QMessageBox.Yes:
+            hvci = check.isChecked()
+            self._run_device_task(lambda: apply_input_lag_profile(hvci), "Применяю и проверяю настройки…")
+
+    def _run_device_task(self, function, label):
+        self.input_lag_apply_btn.setEnabled(False)
+        self.input_lag_restore_btn.setEnabled(False)
+        self.device_report.setText(label)
+        task = OtherTask(function)
+        task.signals.finished.connect(self._device_task_finished)
+        self._other_tasks.append(task)
+        self.other_pool.start(task)
+
+    def _device_task_finished(self, ok, message):
+        self.device_report.setText(message)
+        self.input_lag_apply_btn.setEnabled(True)
+        self.input_lag_restore_btn.setEnabled(True)
 
     def restore_input_lag(self):
         answer = QMessageBox.question(self, "Откатить Input Lag?", "Вернуть сохранённые значения мыши и клавиатуры Windows?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer == QMessageBox.Yes:
-            self._run_other_task(restore_input_lag_profile, "Восстанавливаю исходные параметры Input Lag…")
+            self._run_device_task(restore_input_lag_profile, "Восстанавливаю исходные параметры Input Lag…")
 
     def show_input_lag_guide(self):
         body = (
@@ -28755,7 +29204,6 @@ class Window(QWidget):
             "</ul>"
             "<h3>5. Безопасность — чего не делать</h3>"
             "<ul>"
-            "<li>Не применяй случайные .reg-файлы и твики вроде массового изменения <code>MouseDataQueueSize</code>, <code>KeyboardDataQueueSize</code>, <code>IRQ</code>, <code>Interrupt Management\\Affinity Policy</code> или таймеров Windows без точного понимания назначения и резервной копии. Такие изменения редко дают универсальный выигрыш.</li>"
             "<li>Избегай «input lag optimizer», debloat-скриптов, драйвер-паков и неизвестных программ, требующих отключить Defender, Secure Boot или античит.</li>"
             "<li>Не используй макросы, инжекторы, перехватчики ввода и драйверы-фильтры, запрещённые правилами игры. Они могут вызвать блокировку античитом. Проверяй правила конкретной игры и скачивай ПО только с сайта производителя.</li>"
             "<li>Перед изменением USB-питания или системных параметров создай точку восстановления. Меняй по одному параметру и проверяй результат в одной и той же игре/сценарии.</li>"
@@ -28815,12 +29263,13 @@ class Window(QWidget):
         for i, (name, _k) in enumerate(SHAPES):
             # Plain text labels: no decorative glyphs beside crosshair names.
             b = ShapeBtn(name, i)
+            b.setMaximumHeight(124); b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             b.clicked.connect(lambda _=False, n=i: self.pick_shape(n))
             grid.addWidget(b, i // 5, i % 5)
             self.chips.append(b)
         for c in range(5):
             grid.setColumnStretch(c, 1)
-        lv.addLayout(grid)
+        lv.addLayout(grid, 6)
         lv.addSpacing(6)
         lv.addWidget(lbl("Цвет", 12, QFont.DemiBold))
         self.swatches = Swatches(st, 10, 26, 14)
@@ -28977,11 +29426,10 @@ class Window(QWidget):
             self.gfx_value_labels[key] = value_label
             setattr(self, "sl_sat" if key == "gfx_sat" else "sl_con" if key == "gfx_con" else "sl_bri", slider)
             cell_layout.addWidget(slider)
-            control_grid.addWidget(cell, pos, 0)
+            control_grid.addWidget(cell, pos, 0, Qt.AlignVCenter)
         control_grid.setColumnStretch(0,1)
-        settings_layout.addLayout(control_grid)
-        body.addWidget(settings_card)
-        body.addStretch(1)
+        settings_layout.addLayout(control_grid, 1)
+        body.addWidget(settings_card, 1)
         scroll.setWidget(content)
         root.addWidget(scroll,1)
 
@@ -29038,7 +29486,7 @@ class Window(QWidget):
         gv.addLayout(log_head)
         self.opt_log = QLabel("Выбери папку ROB RUN в настройках приложения, затем нажми нужный профиль.")
         self.opt_log.setTextFormat(Qt.RichText); self.opt_log.setWordWrap(True); self.opt_log.setAlignment(Qt.AlignTop|Qt.AlignLeft)
-        self.opt_log.setMinimumHeight(190); self.opt_log.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.opt_log.setMinimumHeight(120); self.opt_log.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.opt_log.setStyleSheet(f"color:{MUTED};background:{BG};border:1px solid {LINE};border-radius:11px;padding:12px")
         gv.addWidget(self.opt_log,1)
         gv.addWidget(lbl("Steam Cloud может вернуть старый конфиг — при откате временно отключи синхронизацию.", 7.5, QFont.Normal, MUTED, True))
@@ -29049,7 +29497,7 @@ class Window(QWidget):
         nvhead = QHBoxLayout(); nvhead.addWidget(lbl("Настройки NVIDIA", 14, QFont.Bold, HEAD)); nvhead.addStretch(1); nvhead.addWidget(lbl("GPU / 3D", 7.5, QFont.Bold, MUTED)); nv.addLayout(nvhead)
         nv.addWidget(lbl("ПАНЕЛЬ УПРАВЛЕНИЯ NVIDIA", 8.5, QFont.Bold, HEAD))
         nv.addWidget(lbl("Профиль ROB RUN и глобальные параметры драйвера.", 8.2, QFont.Normal, MUTED, True))
-        row_a = QVBoxLayout(); row_a.setSpacing(8)
+        row_a = QHBoxLayout(); row_a.setSpacing(8)
         general_btn = Btn("Общие параметры", "ghost", 50, 8.2, QFont.DemiBold); general_btn.clicked.connect(lambda: self.show_nv_profile("general"))
         game_btn = Btn("Профиль ROB RUN", "primary", 50, 8.2, QFont.DemiBold); game_btn.clicked.connect(lambda: self.show_nv_profile("rob_run"))
         row_a.addWidget(general_btn,1); row_a.addWidget(game_btn,1); nv.addLayout(row_a)
@@ -29058,9 +29506,9 @@ class Window(QWidget):
         nv.addWidget(note)
 
         # Crucial lifetime rule: populate the layout before adding it to its parent.
-        columns = QHBoxLayout(); columns.setContentsMargins(0,0,0,0); columns.setSpacing(14)
-        columns.addWidget(game_card, 11)
-        columns.addWidget(nvidia_card, 7, Qt.AlignTop)
+        columns = QVBoxLayout(); columns.setContentsMargins(0,0,0,0); columns.setSpacing(14)
+        columns.addWidget(game_card, 1)
+        columns.addWidget(nvidia_card)
         root.addLayout(columns, 1)
         return page
 
@@ -29659,8 +30107,9 @@ Write-Host "Откат сохранённых параметров заверш�
             b = Btn(f"{w} × {hh}" + (f"\n{ar}" if ar else ""), "ghost", 72, 11)
             b.clicked.connect(lambda _=False, a=w, c=hh: self.change_res(a, c))
             grid.addWidget(b, i // 6, i % 6)
+            b.setMaximumHeight(140); b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             self.res_btns.append((b, (w, hh)))
-        cv.addLayout(grid)
+        cv.addLayout(grid, 6)
         cv.addSpacing(6)
         cv.addWidget(lbl("Своё разрешение", 12, QFont.DemiBold))
         row = QHBoxLayout()
@@ -29856,6 +30305,9 @@ def _maybe_rescale():
 
 
 def main():
+    if len(sys.argv) > 5 and sys.argv[1] == "--devopt-admin":
+        _devopt_admin(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1")
+        sys.exit(0)
     global CUSTOM_THEME_COLOR
     if IS_WIN:
         try:
@@ -29888,6 +30340,8 @@ def main():
         _saved_theme = "Graphite"
     apply_theme(_saved_theme)
     win = Window(st, overlay)
+    app._smooth_wheel = SmoothWheel(app)
+    app.installEventFilter(app._smooth_wheel)
     splash.set_progress(0.88)
     app._miloneg_window = win
     # Повторное применение обновляет QSS всех созданных страниц.
