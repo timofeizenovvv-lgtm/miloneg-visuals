@@ -1,4 +1,4 @@
-# Структура сборки MILONEG VISUALS 2.2.0
+# Структура сборки MILONEG VISUALS 2.2.1
 
 ## Основные файлы
 - `miloneg_visuals.pyw` — основное приложение, основанное на последнем пользовательском `miloneg_visuals (9).pyw`, дополненное отдельной вкладкой «Процессы», выбором файла ROB RUN и фоновым сканированием USB.
@@ -19,7 +19,7 @@
 ```powershell
 python -m py_compile miloneg_visuals.pyw process_affinity.py
 python -m unittest discover -s tests -v
-python tools/validate_project.py 2.2.0
+python tools/validate_project.py 2.2.1
 ```
 Настоящие Windows API и GUI smoke tests выполняются только в Windows GitHub Runner командами `python tools/windows_affinity_smoke.py` и `python tools/windows_gui_smoke.py`. GUI smoke создаёт все страницы в offscreen Qt, проверяет выбор ROB RUN settings-файла и время возврата из USB discovery. Release workflow не опубликует Setup, если unit-тесты, affinity smoke, GUI smoke, сборка или проверка ZIP не пройдут.
 

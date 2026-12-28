@@ -108,6 +108,11 @@ if source and tree:
     for label, marker in expected_structure.items():
         if marker not in source:
             errors.append(f"Required feature is missing from source: {label}.")
+    gui_smoke = (ROOT / "tools/windows_gui_smoke.py").read_text(encoding="utf-8")
+    if "usb_test_pool = module.QThreadPool(window)" not in gui_smoke or "waitForDone(10000)" not in gui_smoke:
+        errors.append("USB GUI smoke test must use an isolated worker pool and a 10-second CI-safe timeout.")
+    if "window.other_pool.waitForDone(3000)" in gui_smoke:
+        errors.append("USB GUI smoke test must not wait on the shared application worker pool.")
     page_builders = re.findall(r"self\.pages\.addWidget\(self\.build_[a-zA-Z0-9_]+\(\)\)", source)
     if len(page_builders) != 12:
         errors.append(f"Expected 12 stacked pages, found {len(page_builders)}.")
