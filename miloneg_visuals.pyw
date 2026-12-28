@@ -5,7 +5,7 @@ F7 — сбросить цвета, F8 — показать/скрыть окн�
 F11 — вернуть исходное разрешение, F10 — выход.
 """
 
-APP_VERSION = "2.11.2"
+APP_VERSION = "2.2.0"
 import ctypes
 import base64
 import hashlib

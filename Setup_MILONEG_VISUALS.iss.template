@@ -1,4 +1,4 @@
-﻿#define MyAppName "milonegvisuals"
+#define MyAppName "milonegvisuals"
 #define MyAppVersion "__APP_VERSION__"
 #define MyAppPublisher "MILONEG"
 #define DistURL "__RELEASE_URL__"
