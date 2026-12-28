@@ -1,16 +1,26 @@
-# Исправление структуры сборки 2.10.9
+# Структура сборки MILONEG VISUALS 2.11.2
 
-Причина предыдущей ошибки: PyInstaller 6 в режиме `--onedir` хранит вспомогательные файлы в `_internal`, а workflow проверял старую структуру без этой папки. Шрифты были в исходном репозитории; проверялся неправильный путь после сборки.
+## Основные файлы
+- `miloneg_visuals.pyw` — основное приложение, основанное на последнем пользовательском `miloneg_visuals (9).pyw`, дополненное отдельной вкладкой «Процессы», выбором файла ROB RUN и фоновым сканированием USB.
+- `process_affinity.py` — Windows CPU Sets / process affinity API и чистые функции топологии, выбора HT/SMT и точного сопоставления EXE по полному пути.
+- `assets/` — звезда, корона, ICO и Comfortaa Regular/Bold.
+- `tests/test_process_affinity.py` — unit-тесты разбора топологии и выбора потоков.
+- `tools/windows_affinity_smoke.py` — Windows integration smoke test: тестовый дочерний процесс, установка и проверка affinity, восстановление исходной маски.
+- `tools/windows_gui_smoke.py` — Qt offscreen smoke test: создание 12 страниц, лицензионный переход, выбор EXE, HT/SMT, выбор settings-файла и неблокирующее сканирование USB.
+- `tools/validate_project.py` — статические release-проверки.
+- `.github/workflows/build-release.yml` — тесты, PyInstaller onedir, ZIP и Inno Setup.
+- `Setup_MILONEG_VISUALS.iss.template` — загрузчик ZIP с SHA-256 и `ArchiveExtraction=full`.
 
-В 2.10.9 workflow явно задаёт `--contents-directory _internal` и проверяет: 
-- `dist/milonegvisuals/milonegvisuals.exe`
-- `dist/milonegvisuals/_internal/assets/fonts/Comfortaa-Regular.ttf`
-- `dist/milonegvisuals/_internal/assets/fonts/Comfortaa-Bold.ttf`
-- `dist/milonegvisuals/_internal/assets/miloneg_star.ico`
+## Важное ограничение Windows
+Вкладка «Процессы» не выключает физическое питание ядер и не меняет BIOS. Она задаёт реальное ограничение логических процессоров для конкретного игрового процесса через process affinity mask, а при наличии API дополнительно назначает Windows CPU Sets. После установки маска считывается обратно и сверяется. Hyper-Threading / SMT выбор означает выбор вторых логических потоков каждого физического ядра. Для процесса, который использует несколько processor groups одновременно, функция fail-closed: она отказывается применять профиль, так как CPU Sets по умолчанию не эквивалентны жёсткой маске для всех уже работающих потоков.
 
-Release ZIP сохраняет эту же структуру. Setup распаковывает архив в `{app}`, EXE остаётся в корне установки, ресурсы — в `{app}\_internal\assets`. Ярлыки используют иконку из `_internal`.
+## Проверки
+Локальные unit/static checks запускаются командами:
+```powershell
+python -m py_compile miloneg_visuals.pyw process_affinity.py
+python -m unittest discover -s tests -v
+python tools/validate_project.py 2.11.2
+```
+Настоящие Windows API и GUI smoke tests выполняются только в Windows GitHub Runner командами `python tools/windows_affinity_smoke.py` и `python tools/windows_gui_smoke.py`. GUI smoke создаёт все страницы в offscreen Qt, проверяет выбор ROB RUN settings-файла и время возврата из USB discovery. Release workflow не опубликует Setup, если unit-тесты, affinity smoke, GUI smoke, сборка или проверка ZIP не пройдут.
 
-Файл `miloneg_visuals.pyw` взят из основного проекта пользователя; кроме строки версии `APP_VERSION`, его содержимое не менялось относительно версии 2.10.7.
-
-
-В версии 2.10.9 изменена только подпись группы бокового меню на «ОПТИМИЗАЦИЯ» и визуальный порядок системных пунктов. Индексы страниц и связи обработчиков сохранены.
+После релиза всё равно вручную проверьте на целевом ПК: прицел поверх игры, F7–F11, звук/WASAPI и системные действия, потому что CI не заменяет тест на каждом драйвере и оборудовании.

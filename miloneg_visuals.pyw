@@ -5,7 +5,7 @@ F7 — сбросить цвета, F8 — показать/скрыть окн�
 F11 — вернуть исходное разрешение, F10 — выход.
 """
 
-APP_VERSION = "2.10.9"
+APP_VERSION = "2.11.2"
 import ctypes
 import base64
 import hashlib
@@ -25,6 +25,7 @@ import traceback
 from types import SimpleNamespace
 from datetime import datetime
 from pathlib import Path
+import process_affinity
 
 try:
     import winreg
@@ -22105,6 +22106,202 @@ def _load_visual_pixmap(filename, embedded_b64):
     return QPixmap()
 
 APP_DATA_DIR = str(PROGRAM_DATA_DIR)
+PROCESS_PROFILES_PATH = os.path.join(APP_DATA_DIR, "process_profiles.json")
+PROCESS_AFFINITY_BACKUP_PATH = os.path.join(APP_DATA_DIR, "process_affinity_backup.json")
+
+
+def _read_process_profiles():
+    default = {"enabled": False, "strict": True, "reserve_windows_core": False,
+               "delay": 0, "smt_only": False, "games": []}
+    try:
+        with open(PROCESS_PROFILES_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return default
+        games = data.get("games", [])
+        if not isinstance(games, list):
+            games = []
+        clean = []
+        seen = set()
+        for item in games:
+            if not isinstance(item, dict):
+                continue
+            path = os.path.abspath(os.path.expanduser(str(item.get("path", ""))))
+            if not path.lower().endswith(".exe") or path.casefold() in seen:
+                continue
+            seen.add(path.casefold())
+            cpu_ids = item.get("cpu_ids", [])
+            if not isinstance(cpu_ids, list):
+                cpu_ids = []
+            valid_ids = sorted({int(x) for x in cpu_ids if str(x).isdigit() and 0 <= int(x) < 4096})
+            clean.append({"name": str(item.get("name") or Path(path).stem), "path": path,
+                          "enabled": bool(item.get("enabled", True)), "group": max(0, int(item.get("group", 0))),
+                          "cpu_ids": valid_ids})
+        default.update({"enabled": bool(data.get("enabled", False)),
+                        "strict": bool(data.get("strict", True)),
+                        "reserve_windows_core": bool(data.get("reserve_windows_core", False)),
+                        "delay": max(0, min(30, int(data.get("delay", 0)))),
+                        "smt_only": bool(data.get("smt_only", False)), "games": clean})
+        return default
+    except Exception:
+        return default
+
+
+def _atomic_json_write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp = path + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
+
+
+def _read_process_affinity_backups():
+    try:
+        with open(PROCESS_AFFINITY_BACKUP_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _process_monitor_iteration(config, first_seen=None, force=False):
+    """Apply enabled per-game masks outside the GUI thread; verify every write."""
+    first_seen = dict(first_seen or {})
+    if not IS_WIN:
+        return {"ok": False, "message": "GAMESET работает только в Windows.", "statuses": {}, "first_seen": first_seen}
+    games = list(config.get("games", []))
+    backups = _read_process_affinity_backups()
+    names = {Path(str(g.get("path", ""))).name.casefold() for g in games if g.get("path")}
+    names.update(str(v.get("exe", "")).casefold() for v in backups.values() if isinstance(v, dict))
+    names.discard("")
+    try:
+        running = process_affinity.enumerate_processes(names)
+    except Exception as exc:
+        return {"ok": False, "message": "Не удалось получить список процессов: " + str(exc), "statuses": {}, "first_seen": first_seen}
+    by_exe = {}
+    active_keys = set()
+    handled_keys = set()
+    statuses = {str(g.get("path")): "НЕ ЗАПУЩЕНА" for g in games}
+    messages = []
+    now = time.time()
+    enabled = bool(config.get("enabled", False))
+    strict = bool(config.get("strict", True))
+    delay = max(0, min(30, int(config.get("delay", 0))))
+    for proc in running:
+        key = f"{proc['pid']}:{proc.get('created', 0)}"
+        active_keys.add(key)
+        by_exe.setdefault(proc["name"].casefold(), []).append(proc)
+    for game in games:
+        game_path = str(game.get("path", ""))
+        exe = Path(game_path).name.casefold()
+        expected_path = os.path.normcase(os.path.abspath(game_path))
+        processes = process_affinity.match_processes_by_executable_path(by_exe.get(exe, []), game_path)
+        if not processes:
+            statuses[game_path] = "ИСКЛЮЧЕНА" if not game.get("enabled", True) else "НЕ ЗАПУЩЕНА"
+            continue
+        statuses[game_path] = "ЗАПУЩЕНА" if game.get("enabled", True) and enabled else "ИСКЛЮЧЕНА"
+        for proc in processes:
+            key = f"{proc['pid']}:{proc.get('created', 0)}"
+            handled_keys.add(key)
+            backup = backups.get(key)
+            should_apply = enabled and bool(game.get("enabled", True))
+            if not should_apply:
+                if backup:
+                    ok, message = process_affinity.restore_process_affinity(proc["pid"], backup.get("original"))
+                    if ok:
+                        backups.pop(key, None)
+                        messages.append(f"{proc['name']}: исходная маска восстановлена.")
+                    else:
+                        messages.append(f"{proc['name']}: не удалось восстановить маску — {message}")
+                first_seen.pop(key, None)
+                continue
+            previous_seen = first_seen.get(key)
+            if previous_seen is not None and float(previous_seen) < 0 and not force:
+                statuses[game_path] = "ОШИБКА · нажми Применить для повтора"
+                continue
+            if previous_seen is not None and float(previous_seen) < 0 and force:
+                first_seen[key] = now
+            else:
+                first_seen.setdefault(key, now)
+            if not force and now - first_seen[key] < delay:
+                statuses[game_path] = f"ЗАПУСК · ожидание {max(1, int(delay - (now-first_seen[key])))} с"
+                continue
+            selected_ids = [int(x) for x in game.get("cpu_ids", [])]
+            group = int(game.get("group", 0))
+            selected_ids = [x for x in selected_ids if x // 64 == group]
+            if config.get("reserve_windows_core"):
+                # Exclude a complete physical core (all of its logical siblings) from this game's mask.
+                selected_ids = process_affinity.exclude_first_physical_core(
+                    config.get("topology", []), selected_ids, group)
+            try:
+                mask = process_affinity.mask_from_cpu_ids(selected_ids, group)
+            except Exception as exc:
+                first_seen[key] = -now
+                messages.append(f"{proc['name']}: профиль ядер не применён — {exc}")
+                continue
+            current = None
+            try:
+                current = process_affinity.read_process_affinity(proc["pid"])
+            except Exception:
+                pass
+            already_matches = bool(current) and process_affinity.profile_matches(current, group, mask, selected_ids)
+            needs_apply = (not backup) or (strict and not already_matches) or force or bool(backup and backup.get("apply_failed"))
+            if not needs_apply:
+                continue
+            ok, message, original = process_affinity.apply_process_affinity(proc["pid"], group, mask, selected_ids)
+            if ok:
+                if not backup:
+                    backups[key] = {"pid": proc["pid"], "created": proc.get("created", 0), "exe": proc["name"],
+                                    "path": proc.get("path", ""), "original": original,
+                                    "applied_group": group, "applied_mask": mask}
+                else:
+                    backup["applied_group"] = group
+                    backup["applied_mask"] = mask
+                    backup.pop("apply_failed", None)
+                    backup.pop("last_error", None)
+                messages.append(f"{proc['name']} · PID {proc['pid']}: маска проверена ({len(selected_ids)} потоков). {message}")
+            else:
+                # Keep the pre-change snapshot even when a Windows API partially applied
+                # a mask before reporting failure. The next poll retries; turning GAMESET
+                # off or closing the app can still restore the saved original state.
+                if original is not None:
+                    if not backup:
+                        backup = {"pid": proc["pid"], "created": proc.get("created", 0),
+                                  "exe": proc["name"], "path": proc.get("path", ""),
+                                  "original": original}
+                        backups[key] = backup
+                    backup["apply_failed"] = True
+                    backup["last_error"] = str(message)[-1000:]
+                else:
+                    first_seen[key] = -now
+                messages.append(f"{proc['name']} · PID {proc['pid']}: ошибка применения — {message}")
+    # If a game profile was removed, restore any still-running process from its saved mask.
+    for proc in running:
+        key = f"{proc['pid']}:{proc.get('created', 0)}"
+        if key in backups and key not in handled_keys:
+            saved = backups.get(key, {})
+            ok, message = process_affinity.restore_process_affinity(proc["pid"], saved.get("original"))
+            if ok:
+                backups.pop(key, None)
+                messages.append(f"{proc['name']}: профиль удалён, исходная маска восстановлена.")
+            else:
+                messages.append(f"{proc['name']}: профиль удалён, откат не выполнен — {message}")
+    # Drop snapshots for processes that no longer exist; process exit resets its own affinity.
+    for key in list(backups):
+        if key not in active_keys:
+            backups.pop(key, None)
+            first_seen.pop(key, None)
+    try:
+        _atomic_json_write(PROCESS_AFFINITY_BACKUP_PATH, backups)
+    except Exception as exc:
+        messages.append("Не удалось сохранить снимки исходных масок: " + str(exc))
+    if not messages:
+        messages.append("Ожидание запуска добавленных игр. Профили будут применены согласно задержке.")
+    return {"ok": True, "message": "\n".join(messages[-12:]), "statuses": statuses,
+            "first_seen": first_seen, "running": by_exe}
+
 
 # ---------- MILONEG licensing (signed offline keys) ----------
 LICENSE_STATE_PATH = os.path.join(APP_DATA_DIR, "license_state.bin")
@@ -22112,8 +22309,10 @@ LICENSE_USED_PATH = os.path.join(APP_DATA_DIR, "license_used.bin")
 LICENSE_EXPIRED_FLAG_PATH = os.path.join(APP_DATA_DIR, "license_expired_pending.json")
 LICENSE_PUBLIC_N = 27815568536375420901562711819739100429335890694030213167315889252105250539303936101456455315679861432934638909690703918847411794632232870145585219025216489946459395523379599045212326434093069284927617542435088119341761209457494084945184088991835039195515447138638673441506570058244122745285862472656364283677415608999412602579983284182407117205554460391575295451444750430904966384047006123537525659015193954854237603686027007458511569765678119206601037174638541637849849412127550657118445606100909933350341567086034172135864083384159089565089277433540870579640611630327086269380455411688182871673806118057950539460607
 LICENSE_PUBLIC_E = 65537
-LICENSE_FREE_PAGES = {0, 1, 2, 5, 10}  # Главная, Прицелы, Графика, Разрешение, Аккаунт
-LICENSE_PREMIUM_PAGES = {3, 4, 6, 7, 8, 9}
+LICENSE_PAGE_INDEX = 10
+PROCESSES_PAGE_INDEX = 11
+LICENSE_FREE_PAGES = {0, 1, 2, 5, LICENSE_PAGE_INDEX}  # Главная, Прицелы, Графика, Разрешение, Аккаунт
+LICENSE_PREMIUM_PAGES = {3, 4, 6, 7, 8, 9, PROCESSES_PAGE_INDEX}
 LICENSE_FEATURES = ["home", "rob_run", "pc_opt", "resolution", "other", "devices", "bios", "audio"]
 _LICENSE_SHA256_DER = bytes.fromhex("3031300d060960864801650304020105000420")
 
@@ -25638,15 +25837,71 @@ class OtherTask(QRunnable):
         self.signals.finished.emit(ok, message)
 
 
+class ObjectTaskSignals(QObject):
+    finished = Signal(object)
+
+
+class ObjectTask(QRunnable):
+    """Run an operation in QThreadPool and return its structured result."""
+    def __init__(self, function):
+        super().__init__()
+        self.function = function
+        self.signals = ObjectTaskSignals()
+
+    def run(self):
+        try:
+            self.signals.finished.emit(self.function())
+        except Exception as exc:
+            self.signals.finished.emit({"ok": False, "message": str(exc)})
+
+
+
+class CpuTile(QPushButton):
+    """Compact selectable logical-processor tile used by GAMESET."""
+    def __init__(self, cpu_info, parent=None):
+        super().__init__(parent)
+        self.cpu_info = dict(cpu_info)
+        self.cpu_id = int(cpu_info["cpu_id"])
+        self.setCheckable(True)
+        self.setMinimumSize(142, 56)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        label = f"CPU {self.cpu_id}\nЯдро #{cpu_info['core_id']}" + (" · SMT" if cpu_info.get("is_smt") else "")
+        self.setText(label)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setStyleSheet("""
+            QPushButton { text-align:left; padding:8px 8px 8px 42px; color:#E8EDF2;
+                background:#292C31; border:1px solid #41464E; border-radius:10px;
+                font-size:9pt; font-weight:600; }
+            QPushButton:hover { border-color:#87919C; background:#30353B; }
+            QPushButton:checked { color:#F1F4F7; background:#303D32;
+                border:1px solid #718D6C; }
+            QPushButton:disabled { color:#69717A; background:#202328; border-color:#30343A; }
+        """)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(9, (self.height()-30)/2, 30, 30)
+        base = QColor("#A8F36F") if self.isChecked() else QColor("#3A3F46")
+        p.setPen(Qt.NoPen); p.setBrush(base); p.drawRoundedRect(r, 7, 7)
+        p.setPen(QPen(QColor("#243126") if self.isChecked() else QColor("#8D969F"), 1.4))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(r.adjusted(8, 8, -8, -8), 2, 2)
+        for d in (5, 15, 25):
+            p.drawLine(QPointF(r.left()+d, r.top()+3), QPointF(r.left()+d, r.top()+7))
+            p.drawLine(QPointF(r.left()+d, r.bottom()-7), QPointF(r.left()+d, r.bottom()-3))
+        p.end()
+
 
 class Sidebar(QWidget):
     changed = Signal(int)
-    ITEMS = ["Главная", "Прицелы", "Графика", "Оптимизация ROB RUN", "Оптимизация ПК", "Разрешение", "Прочее", "Оптимизация устройств", "Оптимизация BIOS", "Звук", "Аккаунт"]
-    IH = 32
+    ITEMS = ["Главная", "Прицелы", "Графика", "Оптимизация ROB RUN", "Оптимизация ПК", "Разрешение", "Прочее", "Оптимизация устройств", "Оптимизация BIOS", "Звук", "Аккаунт", "Процессы"]
+    IH = 28
     # Visual order is grouped without changing page indices or any signal wiring.
-    # Optimization sequence: ROB RUN, PC, devices, BIOS, sound, other.
-    _BASE_POSITIONS = {0: 140, 1: 202, 2: 238, 5: 274, 3: 329, 4: 365, 7: 401, 8: 437, 9: 473, 6: 509, 10: 565}
-    _GROUPS = [(119, "ОБЗОР"), (181, "ВИЗУАЛ И ЭКРАН"), (311, "ОПТИМИЗАЦИЯ"), (547, "АККАУНТ")]
+    # The compact 28px rows keep the Account section clear of the shortcut panel on 720p screens.
+    _BASE_POSITIONS = {0: 140, 1: 202, 2: 238, 5: 274, 3: 329, 4: 358, 7: 387, 8: 416, 9: 445, 6: 474, 11: 503, 10: 559}
+    _GROUPS = [(119, "ОБЗОР"), (181, "ВИЗУАЛ И ЭКРАН"), (311, "ОПТИМИЗАЦИЯ"), (541, "АККАУНТ")]
 
     def __init__(self):
         super().__init__()
@@ -25848,6 +26103,13 @@ class Sidebar(QWidget):
             wave2.moveTo(cx + 8, cy - 10)
             wave2.cubicTo(cx + 18, cy - 4, cx + 18, cy + 4, cx + 8, cy + 10)
             p.drawPath(wave2)
+        elif i == 11:
+            # Processes / GAMESET: processor chip with a running-process pulse.
+            p.drawRoundedRect(QRectF(cx-8,cy-8,16,16),2.5,2.5)
+            for d in (-5, 0, 5):
+                p.drawLine(QPointF(cx+d,cy-12),QPointF(cx+d,cy-8))
+                p.drawLine(QPointF(cx+d,cy+8),QPointF(cx+d,cy+12))
+            p.drawPolyline(QPolygonF([QPointF(cx-5,cy),QPointF(cx-2,cy),QPointF(cx,cy-4),QPointF(cx+2,cy+4),QPointF(cx+5,cy)]))
         elif i == 10:
             # License entry: key silhouette.
             p.drawEllipse(QPointF(cx - 5, cy), 5, 5)
@@ -27305,7 +27567,24 @@ class Window(QWidget):
 
         self.other_pool = QThreadPool(self)
         self.other_pool.setMaxThreadCount(3)
+        self.process_pool = QThreadPool(self)
+        self.process_pool.setMaxThreadCount(1)
         self._other_tasks = []
+        self.process_config = _read_process_profiles()
+        self._process_topology = []
+        self._process_first_seen = {}
+        self._process_task_running = False
+        self._process_force_once = False
+        self._usb_discovery_running = False
+        try:
+            self._process_topology = process_affinity.get_cpu_topology() if IS_WIN else []
+        except Exception as exc:
+            self._process_topology_error = str(exc)
+        else:
+            self._process_topology_error = ""
+        self._process_poll_timer = QTimer(self)
+        self._process_poll_timer.setInterval(1800)
+        self._process_poll_timer.timeout.connect(self._process_poll)
         self.pages = Pages()
         self.pages.setObjectName("WorkspacePages")
         col.addWidget(self.pages, 1)
@@ -27322,6 +27601,7 @@ class Window(QWidget):
         # The audio page now follows BIOS directly and stays aligned with Sidebar.ITEMS.
         self.pages.addWidget(self.build_audio_page())
         self.pages.addWidget(self.build_license_page())
+        self.pages.addWidget(self.build_processes_page())
         self.bios_tasks = []
         self._bios_checked_once = False
         self.other_bridge = OtherToolsBridge(self)
@@ -27353,6 +27633,10 @@ class Window(QWidget):
         self.audio_status_timer = QTimer(self)
         self.audio_status_timer.setInterval(350)
         self.audio_status_timer.timeout.connect(self._poll_audio_status)
+        # Resume GAMESET monitoring after restart when the user left it enabled,
+        # or when a previous run left an affinity snapshot that still needs rollback.
+        if (bool(self.process_config.get("enabled")) and bool(self.process_config.get("games"))) or bool(_read_process_affinity_backups()):
+            self._process_poll_timer.start()
 
     def resizeEvent(self, event):
         # Clip every child (sidebar and workspace) to one rounded 18px silhouette.
@@ -27659,10 +27943,11 @@ class Window(QWidget):
             self._redirect_to_license("Лицензия удалена. Введите новый ключ для доступа к разделу.")
 
     def _redirect_to_license(self, message=None):
-        key_index = len(Sidebar.ITEMS) - 1
+        # The account/license page stays at index 10; the added Processes page is 11.
+        key_index = LICENSE_PAGE_INDEX
         self.side.select(key_index, emit=False)
         self.pages.setCurrentIndex(key_index)
-        self._set_page_header(10)
+        self._set_page_header(key_index)
         self._refresh_license_page()
         if message and hasattr(self, "license_message"):
             self.license_message.setText(message)
@@ -27678,7 +27963,7 @@ class Window(QWidget):
                 self._handle_license_expiration()
             elif self.pages.currentIndex() in LICENSE_PREMIUM_PAGES:
                 self._redirect_to_license("Лицензия больше не активна. Платные разделы заблокированы.")
-        elif hasattr(self, "license_state_label") and self.pages.currentIndex() == len(Sidebar.ITEMS) - 1:
+        elif hasattr(self, "license_state_label") and self.pages.currentIndex() == LICENSE_PAGE_INDEX:
             self._refresh_license_page()
 
     def _show_expiration_restore_report(self, report):
@@ -28002,6 +28287,15 @@ class Window(QWidget):
 
     def cleanup_runtime_modules(self):
         try:
+            if hasattr(self, "_process_poll_timer"):
+                self._process_poll_timer.stop()
+            if hasattr(self, "process_pool"):
+                # Wait until the last affinity write has completed before restoring it.
+                self.process_pool.waitForDone()
+            self.restore_process_affinities()
+        except Exception:
+            pass
+        try:
             self._stop_damage_overlay()
         except Exception:
             pass
@@ -28011,25 +28305,37 @@ class Window(QWidget):
             pass
 
     def choose_rob_folder(self):
-        start = ROB_DIR if os.path.isdir(ROB_DIR) else str(USER_HOME_PATH)
-        selected = QFileDialog.getExistingDirectory(self, "Выбери папку с settings_steam_*.dat", start)
+        # A directory-only dialog hides files. Let the user pick an actual settings_steam_*.dat,
+        # then persist its parent directory, so the file is visible in the picker.
+        if os.path.isdir(ROB_DIR):
+            start = ROB_DIR
+        elif os.path.isdir(ROB_DEFAULT_DIR):
+            start = ROB_DEFAULT_DIR
+        elif os.path.isdir(os.path.dirname(ROB_DEFAULT_DIR)):
+            start = os.path.dirname(ROB_DEFAULT_DIR)
+        else:
+            start = str(USER_HOME_PATH)
+        selected, _ = QFileDialog.getOpenFileName(
+            self, "Выбери файл настроек ROB RUN", start,
+            "Файлы настроек ROB RUN (settings_steam_*.dat);;Все файлы (*.*)"
+        )
         if not selected:
             return
-        candidate = Path(selected)
-        # Accept either the actual settings directory or the game's folder containing a settings subfolder.
-        if not list(candidate.glob("settings_steam_*.dat")) and (candidate / "settings").is_dir():
-            candidate = candidate / "settings"
+        selected_path = Path(selected)
+        if not selected_path.is_file() or not selected_path.name.lower().startswith("settings_steam_") or selected_path.suffix.lower() != ".dat":
+            QMessageBox.warning(self, "Папка ROB RUN", "Выбери файл вида settings_steam_*.dat. Папка для конфигурации определяется автоматически.")
+            return
+        candidate = selected_path.parent
         try:
             chosen = set_rob_settings_dir(str(candidate))
+            files = list(Path(chosen).glob("settings_steam_*.dat"))
+            if not files:
+                raise RuntimeError("В выбранной папке не найдено ни одного settings_steam_*.dat.")
             if hasattr(self, "rob_folder_badge"):
                 self.rob_folder_badge.setText("ПАПКА ВЫБРАНА")
                 self.rob_folder_badge.setStyleSheet(f"color:{OKC};background:transparent;border:none")
             if hasattr(self, "opt_log"):
-                files = list(Path(chosen).glob("settings_steam_*.dat"))
-                if files:
-                    self.opt_log.setText(f"<span style='color:{OKC}'>✓ Папка сохранена. Найдено файлов настроек: {len(files)}.</span>")
-                else:
-                    self.opt_log.setText(f"<span style='color:{MUTED}'>Папка сохранена: {chosen}<br>Файлы settings_steam_*.dat пока не найдены. Запусти ROB RUN один раз.</span>")
+                self.opt_log.setText(f"<span style='color:{OKC}'>✓ Папка сохранена. Найдено файлов настроек: {len(files)}.</span>")
         except Exception as exc:
             QMessageBox.warning(self, "Папка ROB RUN", str(exc))
 
@@ -28103,8 +28409,8 @@ class Window(QWidget):
 
     def _apply_app_language(self, lang):
         """Apply saved language to navigation and the primary visible controls."""
-        en = ["Home", "Crosshair", "Graphics", "ROB RUN Optimization", "PC Optimization", "Resolution", "Other", "Device Optimization", "BIOS Optimization", "Audio", "Account"]
-        ru = ["Главная", "Прицелы", "Графика", "Оптимизация ROB RUN", "Оптимизация ПК", "Разрешение", "Прочее", "Оптимизация устройств", "Оптимизация BIOS", "Звук", "Аккаунт"]
+        en = ["Home", "Crosshair", "Graphics", "ROB RUN Optimization", "PC Optimization", "Resolution", "Other", "Device Optimization", "BIOS Optimization", "Audio", "Account", "Processes"]
+        ru = ["Главная", "Прицелы", "Графика", "Оптимизация ROB RUN", "Оптимизация ПК", "Разрешение", "Прочее", "Оптимизация устройств", "Оптимизация BIOS", "Звук", "Аккаунт", "Процессы"]
         Sidebar.ITEMS[:] = en if lang == "en" else ru
         translations = {
             "ГРАФИКА":"GRAPHICS", "ЦВЕТОКОРРЕКЦИЯ":"COLOR CORRECTION",
@@ -28142,8 +28448,13 @@ class Window(QWidget):
             "Запустить оптимизацию":"Start optimization", "Вернуть параметры до оптимизации":"Restore previous settings",
             "ЧТО ИЗМЕНИТСЯ":"WHAT WILL CHANGE", "Настройки приложения":"Application settings",
             "НАСТРОЙКИ":"SETTINGS", "Аккаунт":"Account", "Язык интерфейса":"Interface language",
-            "Русский":"Russian", "Выбери папку с settings_steam_*.dat":"Choose folder with settings_steam_*.dat",
+            "Русский":"Russian", "Выбери файл настроек ROB RUN":"Choose a ROB RUN settings file",
             "Папка настроек ROB RUN":"ROB RUN settings folder", "Выбрать…":"Browse…", "Готово":"Done",
+            "ПРОЦЕССЫ":"PROCESSES", "ЯДРА ДЛЯ ИГР":"GAME CPU CORES", "Только Hyper-Threading":"Hyper-Threading only",
+            "Выбрать только HT / SMT-потоки":"Select HT / SMT threads only", "Первые потоки ядер":"First threads of cores",
+            "Исключить 1 ядро из игры":"Exclude one core from the game", "Строгий контроль":"Strict control",
+            "Задержка после запуска игры":"Delay after game launch", "Добавить игру":"Add game",
+            "Обновить":"Refresh", "Применить":"Apply", "Закрыть":"Close",
         }
         widgets = list(self.findChildren(QLabel)) + list(self.findChildren(QPushButton))
         for widget in widgets:
@@ -28369,7 +28680,7 @@ class Window(QWidget):
                 "thickness":number("thickness",1,6),"gap":number("gap",0,18),"opacity":number("opacity",10,100),"outline":data["outline"]}
 
     def _set_page_header(self, index):
-        titles = ["Главная", "Прицелы", "Графика", "Оптимизация ROB RUN", "Оптимизация ПК", "Разрешение", "Прочее", "Оптимизация устройств", "Оптимизация BIOS", "Звук", "Аккаунт"]
+        titles = ["Главная", "Прицелы", "Графика", "Оптимизация ROB RUN", "Оптимизация ПК", "Разрешение", "Прочее", "Оптимизация устройств", "Оптимизация BIOS", "Звук", "Аккаунт", "Процессы"]
         subtitles_ru = [
             "Игровые визуалы, графика и системные инструменты",
             "Настройка формы, размера, цвета и поведения прицела",
@@ -28381,7 +28692,8 @@ class Window(QWidget):
             "Мышь, клавиатура, USB и задержка ввода",
             "Диагностика прошивки и рекомендации BIOS / UEFI",
             "Устройства вывода, уровни и параметры звука",
-            "Лицензия и параметры учётной записи"
+            "Лицензия и параметры учётной записи",
+            "Профили игр и проверенная привязка логических потоков CPU"
         ]
         subtitles_en = [
             "Game visuals, graphics and system tools", "Shape, size, color and crosshair behavior",
@@ -28389,7 +28701,7 @@ class Window(QWidget):
             "Windows tools, performance and safe rollback", "Display resolution, custom modes and refresh rate",
             "Additional tools and application options", "Mouse, keyboard, USB and input latency",
             "Firmware diagnostics and BIOS / UEFI guidance", "Audio devices, levels and output settings",
-            "License and account settings"
+            "License and account settings", "Per-game profiles and verified CPU logical-processor affinity"
         ]
         index = max(0, min(len(titles)-1, int(index)))
         lang = _app_language_read()
@@ -28417,6 +28729,12 @@ class Window(QWidget):
             self.update_res_info()
         if i == 7:
             self.refresh_usb_controllers()
+        if i == 11:
+            self._process_refresh_game_rows()
+            self._process_sync_tiles()
+            if self.process_config.get("enabled") or _read_process_affinity_backups():
+                if not self._process_poll_timer.isActive():
+                    self._process_poll_timer.start()
         if i == 8 and not self._bios_checked_once:
             self._bios_checked_once = True
             QTimer.singleShot(120, self.check_bios_parameters)
@@ -28863,6 +29181,517 @@ class Window(QWidget):
         outer.addWidget(scroll)
         return page
 
+    def build_processes_page(self):
+        """GAMESET: per-game CPU affinity manager. No physical cores are powered off."""
+        if self.process_config.get("games"):
+            self._process_current_path = self.process_config["games"][0].get("path", "")
+        else:
+            self._process_current_path = ""
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea{background:transparent;border:none;} QScrollBar:vertical{background:transparent;width:7px;margin:3px;} QScrollBar::handle:vertical{background:#46505B;border-radius:3px;min-height:24px;} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;}")
+        body = QWidget()
+        root = QVBoxLayout(body)
+        root.setContentsMargins(18, 12, 18, 18)
+        root.setSpacing(11)
+
+        top = Card(accent=True)
+        top_row = QHBoxLayout(top)
+        top_row.setContentsMargins(18, 13, 18, 13)
+        intro = QVBoxLayout(); intro.setSpacing(3)
+        intro.addWidget(lbl("GAMESET", 16, QFont.Bold, HEAD))
+        intro.addWidget(lbl("Назначение логических потоков отдельным игровым процессам через Windows CPU Sets / CPU Affinity. Физические ядра и BIOS не отключаются.", 8.5, QFont.Normal, MUTED, True))
+        top_row.addLayout(intro, 1)
+        self.process_master_switch = Switch("Вкл.", bool(self.process_config.get("enabled", False)))
+        self.process_master_switch.toggled.connect(self._process_master_toggled)
+        top_row.addWidget(self.process_master_switch, 0, Qt.AlignRight | Qt.AlignVCenter)
+        root.addWidget(top)
+
+        cpu_card = Card()
+        cv = QVBoxLayout(cpu_card)
+        cv.setContentsMargins(17, 14, 17, 15)
+        cv.setSpacing(9)
+        cpu_head = QHBoxLayout()
+        cpu_head.addWidget(lbl("ЯДРА ДЛЯ ИГР", 9, QFont.Bold, HEAD))
+        cpu_head.addStretch(1)
+        self.process_game_label = lbl("Игра не выбрана", 8.2, QFont.Normal, MUTED, True)
+        cpu_head.addWidget(self.process_game_label)
+        cv.addLayout(cpu_head)
+        actions = QHBoxLayout(); actions.setSpacing(7)
+        self.proc_first_btn = Btn("Первые потоки ядер", "ghost", 32, 8)
+        self.proc_smt_btn = Btn("Только Hyper-Threading", "ghost", 32, 8)
+        has_smt = any(bool(x.get("is_smt")) for x in self._process_topology)
+        self.proc_smt_btn.setEnabled(has_smt)
+        self.proc_all_btn = Btn("Выбрать все", "ghost", 32, 8)
+        self.proc_clear_btn = Btn("Очистить", "ghost", 32, 8)
+        self.proc_first_btn.clicked.connect(self._process_select_primary)
+        self.proc_smt_btn.clicked.connect(self._process_select_smt)
+        self.proc_all_btn.clicked.connect(self._process_select_all)
+        self.proc_clear_btn.clicked.connect(self._process_clear_selection)
+        for button in (self.proc_first_btn, self.proc_smt_btn, self.proc_all_btn, self.proc_clear_btn):
+            actions.addWidget(button, 1)
+        cv.addLayout(actions)
+        filters = QHBoxLayout(); filters.setSpacing(10)
+        self.proc_smt_only_check = QCheckBox("Выбор только HT / SMT-потоков")
+        self.proc_smt_only_check.setChecked(bool(self.process_config.get("smt_only", False)))
+        self.proc_smt_only_check.setEnabled(has_smt)
+        self.proc_smt_only_check.setStyleSheet(f"QCheckBox{{color:{TEXT};spacing:7px;font-size:9pt;}} QCheckBox::indicator{{width:16px;height:16px;}} QCheckBox::indicator:checked{{background:{ACCENT};border:1px solid {ACCENT};border-radius:4px;}} QCheckBox::indicator:unchecked{{background:{SURF2};border:1px solid {LINE};border-radius:4px;}}")
+        self.proc_smt_only_check.toggled.connect(self._process_smt_filter_toggled)
+        filters.addWidget(self.proc_smt_only_check)
+        filters.addStretch(1)
+        self.proc_group_combo = QComboBox()
+        self.proc_group_combo.setMinimumWidth(132)
+        self.proc_group_combo.setFixedHeight(30)
+        self.proc_group_combo.setStyleSheet(f"QComboBox{{color:{TEXT};background:{SURF2};border:1px solid {LINE};border-radius:8px;padding:4px 8px;}} QComboBox QAbstractItemView{{color:{TEXT};background:{SURF2};selection-background-color:{ACCENT2};}}")
+        groups = sorted({int(x.get("group", 0)) for x in self._process_topology})
+        for group in groups:
+            self.proc_group_combo.addItem(f"Группа CPU {group}", group)
+        self.proc_group_combo.setVisible(len(groups) > 1)
+        self.proc_group_combo.currentIndexChanged.connect(self._process_group_changed)
+        if groups:
+            current_group = int(self.process_config.get("games", [{}])[0].get("group", groups[0])) if self.process_config.get("games") else groups[0]
+            idx = self.proc_group_combo.findData(current_group)
+            self.proc_group_combo.setCurrentIndex(max(0, idx))
+        filters.addWidget(self.proc_group_combo)
+        cv.addLayout(filters)
+        self.proc_cpu_grid_widget = QWidget()
+        self.proc_cpu_grid = QGridLayout(self.proc_cpu_grid_widget)
+        self.proc_cpu_grid.setContentsMargins(0, 2, 0, 0)
+        self.proc_cpu_grid.setHorizontalSpacing(8)
+        self.proc_cpu_grid.setVerticalSpacing(8)
+        self.proc_cpu_tiles = {}
+        self._process_rebuild_cpu_tiles()
+        cv.addWidget(self.proc_cpu_grid_widget)
+        self.process_cpu_info = lbl("Выбери игру ниже, настрой логические потоки и нажми «Применить». Маска читается обратно из Windows после записи.", 8.2, QFont.Normal, MUTED, True)
+        cv.addWidget(self.process_cpu_info)
+        root.addWidget(cpu_card)
+        if self._process_topology and not any(bool(x.get("is_smt")) for x in self._process_topology):
+            root.addWidget(lbl("Hyper-Threading / SMT не обнаружен: выбор вторых потоков недоступен на этом процессоре.", 8, QFont.Normal, MUTED, True))
+
+        settings_row = QHBoxLayout(); settings_row.setSpacing(9)
+        reserve_card = Card(); rv = QVBoxLayout(reserve_card); rv.setContentsMargins(14, 10, 14, 10); rv.setSpacing(2)
+        self.proc_reserve_switch = Switch("Исключить 1 ядро из игры", bool(self.process_config.get("reserve_windows_core", False)))
+        self.proc_reserve_switch.toggled.connect(self._process_settings_changed)
+        rv.addWidget(self.proc_reserve_switch)
+        rv.addWidget(lbl("Первое физическое ядро не используется выбранной игрой; Windows и другие процессы не блокируются.", 7.5, QFont.Normal, MUTED, True))
+        strict_card = Card(); sv = QVBoxLayout(strict_card); sv.setContentsMargins(14, 10, 14, 10); sv.setSpacing(2)
+        self.proc_strict_switch = Switch("Строгий контроль", bool(self.process_config.get("strict", True)))
+        self.proc_strict_switch.toggled.connect(self._process_settings_changed)
+        sv.addWidget(self.proc_strict_switch)
+        sv.addWidget(lbl("Проверять маску процесса и повторно применять профиль при изменении.", 7.5, QFont.Normal, MUTED, True))
+        delay_card = Card(); dv = QVBoxLayout(delay_card); dv.setContentsMargins(14, 10, 14, 10); dv.setSpacing(3)
+        dv.addWidget(lbl("Задержка после запуска игры", 8.5, QFont.DemiBold, HEAD))
+        self.proc_delay_combo = QComboBox()
+        self.proc_delay_combo.addItem("Сразу", 0); self.proc_delay_combo.addItem("5 секунд", 5); self.proc_delay_combo.addItem("10 секунд", 10); self.proc_delay_combo.addItem("30 секунд", 30)
+        self.proc_delay_combo.setCurrentIndex(max(0, self.proc_delay_combo.findData(int(self.process_config.get("delay", 0)))))
+        self.proc_delay_combo.setMinimumHeight(30)
+        self.proc_delay_combo.setStyleSheet(f"QComboBox{{color:{TEXT};background:{SURF2};border:1px solid {LINE};border-radius:8px;padding:4px 8px;}} QComboBox QAbstractItemView{{color:{TEXT};background:{SURF2};selection-background-color:{ACCENT2};}}")
+        self.proc_delay_combo.currentIndexChanged.connect(self._process_settings_changed)
+        dv.addWidget(self.proc_delay_combo)
+        settings_row.addWidget(reserve_card, 1); settings_row.addWidget(strict_card, 1); settings_row.addWidget(delay_card, 1)
+        root.addLayout(settings_row)
+
+        games_card = Card()
+        gv = QVBoxLayout(games_card); gv.setContentsMargins(16, 13, 16, 13); gv.setSpacing(8)
+        games_head = QHBoxLayout()
+        games_head.addWidget(lbl("ИГРЫ", 9, QFont.Bold, HEAD))
+        self.proc_games_count = lbl("0", 8, QFont.Bold, MUTED)
+        games_head.addWidget(self.proc_games_count)
+        games_head.addWidget(lbl("Добавь EXE игры — профиль будет применяться только к ней.", 8, QFont.Normal, MUTED, True), 1)
+        self.proc_add_game_btn = Btn("＋ Добавить игру", "ghost", 34, 8.2)
+        self.proc_refresh_btn = Btn("↻ Обновить", "ghost", 34, 8.2)
+        self.proc_add_game_btn.clicked.connect(self._process_add_game)
+        self.proc_refresh_btn.clicked.connect(self._process_refresh_now)
+        games_head.addWidget(self.proc_add_game_btn); games_head.addWidget(self.proc_refresh_btn)
+        gv.addLayout(games_head)
+        self.process_games_scroll = QScrollArea(); self.process_games_scroll.setWidgetResizable(True)
+        self.process_games_scroll.setFrameShape(QFrame.NoFrame); self.process_games_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.process_games_scroll.setMaximumHeight(188)
+        self.process_games_body = QWidget(); self.process_games_layout = QVBoxLayout(self.process_games_body)
+        self.process_games_layout.setContentsMargins(0, 0, 0, 0); self.process_games_layout.setSpacing(6)
+        self.process_games_scroll.setWidget(self.process_games_body)
+        gv.addWidget(self.process_games_scroll)
+        self.process_game_rows = {}
+        self._process_refresh_game_rows()
+        root.addWidget(games_card)
+
+        self.process_status = lbl("Готово. Профили не применяются, пока GAMESET выключен.", 8.2, QFont.Medium, MUTED, True)
+        self.process_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        root.addWidget(self.process_status)
+        footer = QHBoxLayout(); footer.setSpacing(9)
+        self.proc_apply_btn = Btn("Применить", "primary", 42, 9.5, QFont.Bold)
+        self.proc_close_btn = Btn("Закрыть", "ghost", 42, 9.5)
+        self.proc_apply_btn.clicked.connect(self._process_apply_clicked)
+        self.proc_close_btn.clicked.connect(lambda: self.side.select(0))
+        footer.addWidget(self.proc_apply_btn, 1); footer.addWidget(self.proc_close_btn, 1)
+        root.addLayout(footer)
+        root.addStretch(1)
+        scroll.setWidget(body); outer.addWidget(scroll)
+        if not IS_WIN:
+            self.process_cpu_info.setText("GAMESET доступен только на Windows.")
+            self.proc_apply_btn.setEnabled(False)
+        elif not self._process_topology:
+            self.process_cpu_info.setText("Не удалось определить топологию CPU: " + (self._process_topology_error or "нет активных логических процессоров."))
+            self.proc_apply_btn.setEnabled(False)
+        return page
+
+    def _process_selected_group(self):
+        return int(self.proc_group_combo.currentData() or 0) if hasattr(self, "proc_group_combo") else 0
+
+    def _process_rebuild_cpu_tiles(self):
+        if not hasattr(self, "proc_cpu_grid"):
+            return
+        while self.proc_cpu_grid.count():
+            item = self.proc_cpu_grid.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self.proc_cpu_tiles = {}
+        group = self._process_selected_group()
+        group_cpus = [x for x in self._process_topology if int(x.get("group", 0)) == group]
+        for index, info in enumerate(group_cpus):
+            tile = CpuTile(info)
+            tile.toggled.connect(lambda checked, cpu_id=int(info["cpu_id"]): self._process_cpu_toggled(cpu_id, checked))
+            if self.proc_smt_only_check.isChecked() and not info.get("is_smt"):
+                tile.setEnabled(False)
+            self.proc_cpu_tiles[int(info["cpu_id"])] = tile
+            self.proc_cpu_grid.addWidget(tile, index // 4, index % 4)
+        if not group_cpus and hasattr(self, "process_cpu_info"):
+            self.process_cpu_info.setText("В выбранной группе нет доступных логических процессоров.")
+        self._process_sync_tiles()
+
+    def _process_current_game(self):
+        path = getattr(self, "_process_current_path", "")
+        return next((g for g in self.process_config.get("games", []) if g.get("path") == path), None)
+
+    def _process_sync_tiles(self):
+        game = self._process_current_game()
+        selected = set(int(x) for x in (game.get("cpu_ids", []) if game else []))
+        group = self._process_selected_group()
+        for cpu_id, tile in getattr(self, "proc_cpu_tiles", {}).items():
+            tile.blockSignals(True)
+            tile.setChecked(cpu_id in selected)
+            tile.blockSignals(False)
+            info = tile.cpu_info
+            tile.setEnabled(bool(game) and (not self.proc_smt_only_check.isChecked() or bool(info.get("is_smt"))))
+        if hasattr(self, "process_game_label"):
+            self.process_game_label.setText(Path(game["path"]).name if game else "Игра не выбрана")
+
+    def _process_cpu_toggled(self, cpu_id, checked):
+        game = self._process_current_game()
+        if not game:
+            self.process_status.setText("Сначала добавь игру и выбери её профиль.")
+            self._process_sync_tiles()
+            return
+        selected = set(int(x) for x in game.get("cpu_ids", []))
+        if checked:
+            selected.add(int(cpu_id))
+        else:
+            selected.discard(int(cpu_id))
+        game["cpu_ids"] = sorted(selected)
+        self._process_save_config()
+
+    def _process_group_changed(self, *_):
+        game = self._process_current_game()
+        if game:
+            group = self._process_selected_group()
+            game["group"] = group
+            if self.proc_smt_only_check.isChecked():
+                game["cpu_ids"] = process_affinity.select_logical_cpu_ids(self._process_topology, group, "smt")
+            elif not any(int(cpu_id) // 64 == group for cpu_id in game.get("cpu_ids", [])):
+                game["cpu_ids"] = process_affinity.select_logical_cpu_ids(self._process_topology, group, "all")
+            self._process_save_config()
+        self._process_rebuild_cpu_tiles()
+
+    def _process_select_primary(self):
+        if self.proc_smt_only_check.isChecked():
+            self.proc_smt_only_check.blockSignals(True)
+            self.proc_smt_only_check.setChecked(False)
+            self.proc_smt_only_check.blockSignals(False)
+            self.process_config["smt_only"] = False
+        game = self._process_current_game()
+        if not game:
+            self.process_status.setText("Добавь игру и выбери её профиль."); return
+        group = self._process_selected_group()
+        game["group"] = group
+        game["cpu_ids"] = process_affinity.select_logical_cpu_ids(self._process_topology, group, "primary")
+        self._process_save_config(); self._process_sync_tiles()
+
+    def _process_select_smt(self):
+        game = self._process_current_game()
+        if not game:
+            self.process_status.setText("Добавь игру и выбери её профиль."); return
+        group = self._process_selected_group()
+        game["group"] = group
+        game["cpu_ids"] = process_affinity.select_logical_cpu_ids(self._process_topology, group, "smt")
+        if not game["cpu_ids"]:
+            self.process_status.setText("В выбранной группе CPU нет дополнительных HT / SMT-потоков.")
+            return
+        self.proc_smt_only_check.blockSignals(True); self.proc_smt_only_check.setChecked(True); self.proc_smt_only_check.blockSignals(False)
+        self.process_config["smt_only"] = True
+        self._process_save_config(); self._process_rebuild_cpu_tiles()
+
+    def _process_select_all(self):
+        game = self._process_current_game()
+        if not game:
+            self.process_status.setText("Добавь игру и выбери её профиль."); return
+        group = self._process_selected_group()
+        game["group"] = group
+        mode = "smt" if self.proc_smt_only_check.isChecked() else "all"
+        game["cpu_ids"] = process_affinity.select_logical_cpu_ids(self._process_topology, group, mode)
+        self._process_save_config(); self._process_sync_tiles()
+
+    def _process_clear_selection(self):
+        game = self._process_current_game()
+        if not game:
+            self.process_status.setText("Добавь игру и выбери её профиль."); return
+        group = self._process_selected_group()
+        game["cpu_ids"] = [x for x in game.get("cpu_ids", []) if int(x) // 64 != group]
+        self._process_save_config(); self._process_sync_tiles()
+
+    def _process_smt_filter_toggled(self, enabled):
+        self.process_config["smt_only"] = bool(enabled)
+        if enabled:
+            if not any(bool(x.get("is_smt")) for x in self._process_topology):
+                self.process_status.setText("На этом процессоре не обнаружены дополнительные HT / SMT-потоки.")
+                self.proc_smt_only_check.blockSignals(True)
+                self.proc_smt_only_check.setChecked(False)
+                self.proc_smt_only_check.blockSignals(False)
+                self.process_config["smt_only"] = False
+                self._process_save_config()
+                return
+            if self._process_current_game():
+                self._process_select_smt()
+            else:
+                self._process_save_config()
+                self.process_status.setText("Фильтр HT/SMT включён. Сначала добавь и выбери игру.")
+                self._process_sync_tiles()
+        else:
+            self._process_save_config(); self._process_sync_tiles()
+
+    def _process_settings_changed(self, *_):
+        self.process_config["reserve_windows_core"] = bool(self.proc_reserve_switch.on)
+        self.process_config["strict"] = bool(self.proc_strict_switch.on)
+        self.process_config["delay"] = int(self.proc_delay_combo.currentData() or 0)
+        self._process_save_config()
+
+    def _process_save_config(self):
+        try:
+            _atomic_json_write(PROCESS_PROFILES_PATH, self.process_config)
+        except Exception as exc:
+            self.process_status.setText("Не удалось сохранить профиль: " + str(exc))
+
+    def _process_select_game(self, path):
+        self._process_current_path = str(path)
+        game = self._process_current_game()
+        if game:
+            self.process_config["smt_only"] = bool(self.proc_smt_only_check.isChecked())
+            group = int(game.get("group", 0))
+            idx = self.proc_group_combo.findData(group)
+            if idx >= 0 and idx != self.proc_group_combo.currentIndex():
+                self.proc_group_combo.setCurrentIndex(idx)
+            if self.proc_smt_only_check.isChecked():
+                game["cpu_ids"] = process_affinity.select_logical_cpu_ids(
+                    self._process_topology, self._process_selected_group(), "smt")
+                self._process_save_config()
+            self._process_sync_tiles()
+            self.process_status.setText("Профиль выбран: " + Path(path).name)
+            for key, row in self.process_game_rows.items():
+                row["select"].set_active(key == path)
+        
+    def _process_game_toggled(self, path, enabled):
+        game = next((g for g in self.process_config.get("games", []) if g.get("path") == path), None)
+        if game:
+            game["enabled"] = bool(enabled)
+            self._process_save_config()
+            self._process_force_once = True
+            if not self._process_poll_timer.isActive():
+                self._process_poll_timer.start()
+            self._process_poll()
+
+    def _process_add_game(self):
+        start = str(Path(USER_HOME_PATH))
+        selected, _ = QFileDialog.getOpenFileName(self, "Добавить исполняемый файл игры", start, "Игры Windows (*.exe);;Все файлы (*.*)")
+        if not selected:
+            return
+        path = os.path.abspath(selected)
+        if any(g.get("path", "").casefold() == path.casefold() for g in self.process_config.get("games", [])):
+            self.process_status.setText("Эта игра уже добавлена."); return
+        group = self._process_selected_group() if self._process_topology else 0
+        selection_mode = "smt" if self.proc_smt_only_check.isChecked() else "all"
+        default_ids = process_affinity.select_logical_cpu_ids(self._process_topology, group, selection_mode)
+        game = {"name": Path(path).stem, "path": path, "enabled": True,
+                "group": group, "cpu_ids": default_ids}
+        self.process_config.setdefault("games", []).append(game)
+        self._process_current_path = path
+        self._process_save_config(); self._process_refresh_game_rows(); self._process_sync_tiles()
+        self.process_status.setText("Добавлена игра: " + Path(path).name)
+        if self.process_master_switch.on:
+            self._process_force_once = True
+            if not self._process_poll_timer.isActive():
+                self._process_poll_timer.start()
+            self._process_poll()
+
+    def _process_remove_game(self, path):
+        self.process_config["games"] = [g for g in self.process_config.get("games", []) if g.get("path") != path]
+        if getattr(self, "_process_current_path", "") == path:
+            self._process_current_path = ""
+        self._process_save_config(); self._process_refresh_game_rows(); self._process_sync_tiles()
+        self._process_force_once = True
+        if not self._process_poll_timer.isActive():
+            self._process_poll_timer.start()
+        self._process_poll()
+
+    def _process_refresh_game_rows(self):
+        if not hasattr(self, "process_games_layout"):
+            return
+        while self.process_games_layout.count():
+            item = self.process_games_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self.process_game_rows = {}
+        games = self.process_config.get("games", [])
+        if hasattr(self, "proc_games_count"):
+            self.proc_games_count.setText(f"ИГРЫ · {len(games)}")
+        for game in games:
+            path = game.get("path", "")
+            row_card = Card()
+            row = QHBoxLayout(row_card); row.setContentsMargins(10, 7, 10, 7); row.setSpacing(8)
+            select = Btn(Path(path).name, "ghost", 38, 8.5, QFont.DemiBold)
+            select.setToolTip(path); select.clicked.connect(lambda checked=False, p=path: self._process_select_game(p))
+            select.set_active(path == getattr(self, "_process_current_path", ""))
+            path_label = lbl(path, 7.4, QFont.Normal, MUTED, True)
+            path_label.setMinimumWidth(80)
+            info_col = QVBoxLayout(); info_col.setSpacing(1); info_col.addWidget(select); info_col.addWidget(path_label)
+            row.addLayout(info_col, 1)
+            status = lbl("НЕ ЗАПУЩЕНА", 7.2, QFont.Bold, MUTED, True)
+            row.addWidget(status)
+            enabled = QCheckBox("Применять")
+            enabled.setChecked(bool(game.get("enabled", True)))
+            enabled.setStyleSheet(f"QCheckBox{{color:{TEXT};font-size:8pt;spacing:5px;}} QCheckBox::indicator{{width:15px;height:15px;}} QCheckBox::indicator:checked{{background:{ACCENT};border:1px solid {ACCENT};border-radius:4px;}} QCheckBox::indicator:unchecked{{background:{SURF2};border:1px solid {LINE};border-radius:4px;}}")
+            enabled.toggled.connect(lambda value, p=path: self._process_game_toggled(p, value))
+            row.addWidget(enabled)
+            remove = Btn("×", "ghost", 32, 10)
+            remove.setFixedWidth(34); remove.setToolTip("Удалить игру из GAMESET")
+            remove.clicked.connect(lambda checked=False, p=path: self._process_remove_game(p))
+            row.addWidget(remove)
+            self.process_games_layout.addWidget(row_card)
+            self.process_game_rows[path] = {"select": select, "status": status, "enabled": enabled}
+        if not games:
+            self.process_games_layout.addWidget(lbl("Игры ещё не добавлены. Нажми «Добавить игру» и выбери её EXE-файл.", 8.2, QFont.Normal, MUTED, True))
+
+    def _process_master_toggled(self, enabled):
+        self.process_config["enabled"] = bool(enabled)
+        self._process_force_once = True
+        self._process_save_config()
+        has_recovery = bool(_read_process_affinity_backups())
+        if enabled and not self.process_config.get("games") and not has_recovery:
+            self.process_status.setText("GAMESET включён. Сначала добавь игру через кнопку «Добавить игру».")
+            self._process_poll_timer.stop()
+            return
+        if enabled:
+            self.process_status.setText("GAMESET включён. Ожидаю запуск добавленных игр…")
+        else:
+            self.process_status.setText("GAMESET выключен. Возвращаю исходные маски запущенных игр…")
+        if not self._process_poll_timer.isActive(): self._process_poll_timer.start()
+        self._process_poll()
+
+    def _process_apply_clicked(self):
+        if not self.process_master_switch.on:
+            self.process_status.setText("Сначала включи GAMESET переключателем в верхней части страницы.")
+            return
+        game = self._process_current_game()
+        if not game:
+            self.process_status.setText("Сначала добавь игру и выбери её профиль."); return
+        selected_ids = [int(x) for x in game.get("cpu_ids", [])]
+        group = int(game.get("group", 0))
+        if not any(x // 64 == group for x in selected_ids):
+            self.process_status.setText("Выбери хотя бы один логический поток CPU."); return
+        self._process_settings_changed()
+        self.process_config["enabled"] = bool(self.process_master_switch.on)
+        self._process_save_config()
+        self._process_force_once = True
+        self._process_poll_timer.start()
+        self._process_poll()
+        self.process_status.setText("Профиль сохранён. Применяю к запущенной игре и проверяю маску…")
+
+    def _process_refresh_now(self):
+        self._process_force_once = True
+        self._process_poll_timer.start()
+        self._process_poll()
+        self.process_status.setText("Обновляю список запущенных игр…")
+
+    def _process_poll(self):
+        if getattr(self, "_process_task_running", False):
+            return
+        config = json.loads(json.dumps(self.process_config))
+        if self._process_topology:
+            config["topology"] = self._process_topology
+        if (not config.get("enabled") or not config.get("games")) and not _read_process_affinity_backups() and not self._process_force_once:
+            self._process_poll_timer.stop()
+            if config.get("enabled") and not config.get("games") and hasattr(self, "process_status"):
+                self.process_status.setText("Добавь игру, чтобы начать GAMESET.")
+            return
+        force = bool(self._process_force_once)
+        self._process_force_once = False
+        self._process_task_running = True
+        first_seen = dict(self._process_first_seen)
+        task = ObjectTask(lambda: _process_monitor_iteration(config, first_seen, force))
+        task.signals.finished.connect(self._process_poll_finished)
+        self._process_task = task
+        self.process_pool.start(task)
+
+    def _process_poll_finished(self, result):
+        self._process_task_running = False
+        self._process_task = None
+        if not isinstance(result, dict):
+            self.process_status.setText("GAMESET: задача завершилась без результата."); return
+        self._process_first_seen = result.get("first_seen", self._process_first_seen)
+        self.process_status.setText(str(result.get("message", "Готово.")))
+        statuses = result.get("statuses", {})
+        for path, row in self.process_game_rows.items():
+            row["status"].setText(str(statuses.get(path, "НЕ ЗАПУЩЕНА")))
+        if (not self.process_config.get("enabled") or not self.process_config.get("games")) and not _read_process_affinity_backups():
+            self._process_poll_timer.stop()
+
+    def restore_process_affinities(self):
+        """Restore all active game processes that have an original mask snapshot."""
+        if not IS_WIN:
+            return
+        backups = _read_process_affinity_backups()
+        if not backups:
+            return
+        names = {str(v.get("exe", "")) for v in backups.values() if isinstance(v, dict) and v.get("exe")}
+        try:
+            running = process_affinity.enumerate_processes(names)
+            by_key = {f"{p['pid']}:{p.get('created', 0)}": p for p in running}
+            remaining = {}
+            for key, saved in list(backups.items()):
+                proc = by_key.get(key)
+                if not proc:
+                    # It may have exited, or Windows may deny enumeration; keep the snapshot
+                    # so a later GAMESET poll can safely decide whether it is stale.
+                    remaining[key] = saved
+                    continue
+                ok, message = process_affinity.restore_process_affinity(proc["pid"], saved.get("original"))
+                if not ok:
+                    # Never discard a recovery snapshot when Windows refuses the restore.
+                    remaining[key] = saved
+            _atomic_json_write(PROCESS_AFFINITY_BACKUP_PATH, remaining)
+        except Exception as exc:
+            try:
+                _atomic_json_write(PROCESS_AFFINITY_BACKUP_PATH, backups)
+            except Exception:
+                pass
+            return
+
     def build_bios_page(self):
         page = QWidget()
         outer = QVBoxLayout(page); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)
@@ -29213,9 +30042,25 @@ class Window(QWidget):
         self._show_nvidia_text_dialog("Гайд по мыши и клавиатуре — Windows 10/11", body, 650)
 
     def refresh_usb_controllers(self):
+        """Discover USB controllers off the UI thread to keep page navigation responsive."""
+        if getattr(self, "_usb_discovery_running", False):
+            return
+        self._usb_discovery_running = True
+        self.usb_controller_info.setText("Поиск USB Host Controller в фоне…")
+        task = ObjectTask(list_usb_host_controllers)
+        task.signals.finished.connect(self._usb_controllers_loaded)
+        self._usb_task = task
+        self.other_pool.start(task)
+
+    def _usb_controllers_loaded(self, result):
+        self._usb_discovery_running = False
+        self._usb_task = None
         self.usb_controller_combo.clear()
+        if isinstance(result, dict) and result.get("ok") is False:
+            self.usb_controller_info.setText("Не удалось получить список устройств: " + str(result.get("message", "неизвестная ошибка")))
+            return
         try:
-            devices = list_usb_host_controllers()
+            devices = list(result or [])
             self._usb_devices = devices
             for d in devices:
                 label = f"{d.get('name','USB Controller')}  ·  {d.get('status','Unknown')}"
@@ -29224,8 +30069,8 @@ class Window(QWidget):
                 self.usb_controller_info.setText("USB Host Controller не найдены. Проверь диспетчер устройств или PowerShell.")
             else:
                 self.usb_controller_info.setText(f"Найдено контроллеров: {len(devices)}. Настройка применяется к контроллеру целиком, не к отдельному USB-порту.")
-        except Exception as e:
-            self.usb_controller_info.setText(f"Не удалось получить список устройств: {e}")
+        except Exception as exc:
+            self.usb_controller_info.setText(f"Не удалось обработать список USB-устройств: {exc}")
 
     def apply_usb_cpu0(self):
         instance = self.usb_controller_combo.currentData()

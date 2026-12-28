@@ -40,6 +40,11 @@ required = [
     "assets/fonts/OFL-LICENSE.txt",
     "requirements.txt",
     "requirements-build.txt",
+    "process_affinity.py",
+    "version_info.txt",
+    "tests/test_process_affinity.py",
+    "tools/windows_affinity_smoke.py",
+    "tools/windows_gui_smoke.py",
     "Setup_MILONEG_VISUALS.iss.template",
     ".github/workflows/build-release.yml",
 ]
@@ -54,6 +59,17 @@ for rel in ("assets/fonts/Comfortaa-Regular.ttf", "assets/fonts/Comfortaa-Bold.t
         errors.append(f"Font file looks unexpectedly small: {rel}")
 
 try:
+    affinity_source = (ROOT / "process_affinity.py").read_text(encoding="utf-8")
+    if "def _read_cpu_set_ids(kernel, handle):" not in affinity_source:
+        errors.append("CPU Sets read-back helper is missing from process_affinity.py.")
+    if "PROCESS_SET_LIMITED_INFORMATION = 0x2000" not in affinity_source:
+        errors.append("OpenProcess is missing the access right required by SetProcessDefaultCpuSets.")
+    if "GetProcessDefaultCpuSets" not in affinity_source:
+        errors.append("The real Windows CPU Sets read-back API is not referenced.")
+except Exception as exc:
+    errors.append(f"Could not inspect process affinity module: {exc}")
+
+try:
     template = (ROOT / "Setup_MILONEG_VISUALS.iss.template").read_text(encoding="utf-8-sig")
     if not re.search(r"(?im)^ArchiveExtraction\s*=\s*full\s*$", template):
         errors.append("Inno Setup must use ArchiveExtraction=full for the GitHub ZIP payload.")
@@ -65,10 +81,54 @@ try:
 except Exception as exc:
     errors.append(f"Could not inspect Setup template: {exc}")
 
+try:
+    workflow = (ROOT / ".github/workflows/build-release.yml").read_text(encoding="utf-8")
+    for marker in (
+        "python -m unittest discover -s tests -v",
+        "python tools/windows_affinity_smoke.py",
+        "python tools/windows_gui_smoke.py",
+        "--hidden-import','process_affinity'",
+        "--contents-directory','_internal'",
+    ):
+        if marker not in workflow:
+            errors.append(f"GitHub Actions is missing required build/test marker: {marker}")
+except Exception as exc:
+    errors.append(f"Could not inspect GitHub Actions workflow: {exc}")
+
+if source and tree:
+    expected_structure = {
+        "GAMESET page": "def build_processes_page(self):",
+        "GAMESET navigation entry": "\"Процессы\"",
+        "per-game process profile": "PROCESS_PROFILES_PATH",
+        "process affinity helper": "import process_affinity",
+        "ROB RUN file picker": "getOpenFileName(\n            self, \"Выбери файл настроек ROB RUN\"",
+        "asynchronous USB discovery": "task = ObjectTask(list_usb_host_controllers)",
+        "stable license page index": "LICENSE_PAGE_INDEX = 10",
+    }
+    for label, marker in expected_structure.items():
+        if marker not in source:
+            errors.append(f"Required feature is missing from source: {label}.")
+    page_builders = re.findall(r"self\.pages\.addWidget\(self\.build_[a-zA-Z0-9_]+\(\)\)", source)
+    if len(page_builders) != 12:
+        errors.append(f"Expected 12 stacked pages, found {len(page_builders)}.")
+    if "LICENSE_PREMIUM_PAGES = {3, 4, 6, 7, 8, 9, PROCESSES_PAGE_INDEX}" not in source:
+        errors.append("The Processes page must remain a premium page at index 11.")
+    if "key_index = LICENSE_PAGE_INDEX" not in source:
+        errors.append("Locked pages must redirect to Account (page index 10), not Processes.")
+    if 'LICENSE_FEATURES = ["home", "rob_run", "pc_opt", "resolution", "other", "devices", "bios", "audio"]' not in source:
+        errors.append("The existing license feature contract changed; this could invalidate previously issued keys.")
+
+try:
+    version_info = (ROOT / "version_info.txt").read_text(encoding="utf-8-sig")
+    if version and f"'{version}'" not in version_info:
+        errors.append("Windows version_info.txt does not match APP_VERSION.")
+except Exception as exc:
+    errors.append(f"Could not inspect Windows version metadata: {exc}")
+
 if errors:
     print("MILONEG validation FAILED:")
     for item in errors:
         print(" -", item)
     raise SystemExit(1)
 print(f"MILONEG validation OK — APP_VERSION {version}")
-print("Python compilation, required assets, fonts, requirements and Setup template verified.")
+print("Python compilation, 12-page structure, GAMESET hooks, assets, fonts, requirements and Setup template verified.")
