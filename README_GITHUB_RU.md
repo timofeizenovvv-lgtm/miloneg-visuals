@@ -1,4 +1,4 @@
-# MILONEG VISUALS — GitHub-ready project 2.2.2 — latest user source
+# MILONEG VISUALS — GitHub-ready project 2.2.3 — latest user source
 
 Этот архив подготовлен для замены файлов в корне существующего GitHub-репозитория `miloneg-visuals`.
 
@@ -6,7 +6,7 @@
 
 `miloneg_visuals.pyw` основан на последнем загруженном пользователем `miloneg_visuals (9).pyw`. Сохранены существующие функции и обработчики; дополнительно интегрированы вкладка GAMESET, исправления выбора ROB RUN settings-файла, фоновый USB-поиск и стабильная навигация аккаунта/процессов. Горячие клавиши F7–F11 сохранены.
 
-## Навигация 2.2.2
+## Навигация 2.2.3
 
 Заголовок системной группы сокращён до «ОПТИМИЗАЦИЯ». Внутри неё визуальный порядок: Оптимизация ROB RUN → Оптимизация ПК → Оптимизация устройств → Оптимизация BIOS → Звук → Прочее → Процессы. Внутренние индексы страниц и сигналы сохранены; «Аккаунт» остаётся на индексе 10, «Процессы» — на индексе 11.
 
@@ -33,7 +33,7 @@
 - `requirements-build.txt` — зависимости для GitHub Actions / PyInstaller.
 - `.github/workflows/build-release.yml` — автоматическая сборка Windows EXE и Setup при создании тега `v*`.
 - `Setup_MILONEG_VISUALS.iss.template` — онлайн-установщик. Для ZIP используется `ArchiveExtraction=full`.
-- `version_info.txt` — версия Windows-файла 2.2.2.
+- `version_info.txt` — версия Windows-файла 2.2.3.
 - `tools/validate_project.py` — статические проверки перед сборкой.
 - `tools/windows_affinity_smoke.py` — реальный Windows-тест применения и отката affinity временного процесса.
 - `tools/windows_gui_smoke.py` — запуск всех 12 страниц в Qt offscreen, тест лицензии, выбора ROB RUN файла, режима HT/SMT и неблокирующего USB-поиска. USB smoke test использует отдельный пул задач, не зависящий от общей фоновой очереди приложения.
@@ -44,7 +44,7 @@
 2. Распакуйте этот ZIP **в корень локального репозитория** `miloneg-visuals`, соглашаясь на замену одноимённых файлов.
 3. Не удаляйте скрытую папку `.git`.
 4. Откройте GitHub Desktop, проверьте список Changes, создайте commit и нажмите Push origin.
-5. На GitHub создайте Release с тегом `v2.2.2`, Target `main`.
+5. На GitHub создайте Release с тегом `v2.2.3`, Target `main`.
 6. GitHub Actions проверит исходник и ресурсы, запустит unit-тесты, Windows process-affinity smoke test и Qt GUI smoke test (USB-тест изолирован от общей очереди), соберёт `milonegvisuals.exe` в onedir-папке, проверит корневую структуру ZIP, соберёт `milonegvisuals_Setup.exe` и прикрепит оба файла к Release.
 7. Используйте Setup только после успешной зелёной сборки Actions.
 
@@ -62,7 +62,7 @@ pythonw.exe .\miloneg_visuals.pyw
 ## Статическая проверка
 
 ```powershell
-python tools\validate_project.py 2.2.2
+python tools\validate_project.py 2.2.3
 python -m unittest discover -s tests -v
 python -m py_compile miloneg_visuals.pyw
 ```
@@ -71,12 +71,12 @@ Native Windows affinity smoke test и Qt GUI smoke test запускаются �
 
 ## Как из этого репозитория получается Setup
 
-При Push тега `v2.2.2` (и последующих `v*`) GitHub Actions выполняет такую цепочку:
+При Push тега `v2.2.3` (и последующих `v*`) GitHub Actions выполняет такую цепочку:
 
 1. Проверяет `miloneg_visuals.pyw`, `assets`, шрифты и шаблон Inno Setup.
 2. Собирает `milonegvisuals.exe` через PyInstaller в режиме `onedir`.
 3. Проверяет `dist/milonegvisuals/milonegvisuals.exe` и шрифты в `_internal/assets/fonts`.
-4. Упаковывает содержимое `dist/milonegvisuals` в `MILONEG_VISUALS_2.2.2.zip` с EXE в корне архива.
+4. Упаковывает содержимое `dist/milonegvisuals` в `MILONEG_VISUALS_2.2.3.zip` с EXE в корне архива.
 5. Проверяет структуру ZIP и SHA-256.
 6. Компилирует онлайн-установщик `milonegvisuals_Setup.exe`; в Inno Setup включён `ArchiveExtraction=full` для ZIP.
 7. Публикует оба файла в GitHub Release.

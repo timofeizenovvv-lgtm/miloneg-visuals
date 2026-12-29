@@ -107,10 +107,57 @@ if source and tree:
         "ROB RUN file picker": "getOpenFileName(\n            self, \"Выбери файл настроек ROB RUN\"",
         "asynchronous USB discovery": "task = ObjectTask(list_usb_host_controllers)",
         "stable license page index": "LICENSE_PAGE_INDEX = 10",
+        "license integrity verifier": "def _license_core_intact():",
+        "license code digest snapshot": "_LICENSE_CORE_SHA256 = {",
+        "license policy digest": "_LICENSE_CORE_META_SHA256 =",
+        "startup license integrity guard": "def main():\n    if not _license_core_intact():",
     }
     for label, marker in expected_structure.items():
         if marker not in source:
             errors.append(f"Required feature is missing from source: {label}.")
+    for label, marker in {
+        "periodic license integrity guard": "def _periodic_license_check(self):\n        if not _license_core_intact():",
+        "tab navigation license integrity guard": "def on_tab(self, i):\n        if not _license_core_intact():",
+    }.items():
+        if marker not in source:
+            errors.append(f"Required license protection hook is missing: {label}.")
+    # Verify that embedded bytecode snapshots match the actual compiled source.
+    try:
+        compiled = compile(source, str(source_path), "exec")
+        code_objects = {}
+        def collect_code_objects(code_obj, prefix=""):
+            for child in code_obj.co_consts:
+                if isinstance(child, type(code_obj)):
+                    full_name = prefix + child.co_name
+                    code_objects[full_name] = child
+                    collect_code_objects(child, full_name + ".")
+        collect_code_objects(compiled)
+        hash_node = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "_LICENSE_CORE_SHA256" for target in node.targets)
+        )
+        embedded_hashes = ast.literal_eval(hash_node.value)
+        for name, digest in embedded_hashes.items():
+            if name not in code_objects:
+                errors.append(f"License integrity snapshot references missing code: {name}.")
+            elif __import__("hashlib").sha256(code_objects[name].co_code).hexdigest() != digest:
+                errors.append(f"License integrity digest is stale for: {name}.")
+        license_ns = {}
+        license_names = {"LICENSE_PAGE_INDEX", "PROCESSES_PAGE_INDEX", "LICENSE_PUBLIC_N", "LICENSE_PUBLIC_E", "_LICENSE_SHA256_DER", "LICENSE_FEATURES", "LICENSE_FREE_PAGES", "LICENSE_PREMIUM_PAGES"}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                names = {target.id for target in node.targets if isinstance(target, ast.Name)}
+                if names & license_names:
+                    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source_path), "exec"), license_ns)
+        import hashlib
+        meta = repr((license_ns["LICENSE_PUBLIC_N"], license_ns["LICENSE_PUBLIC_E"], license_ns["_LICENSE_SHA256_DER"].hex(), tuple(license_ns.get("LICENSE_FEATURES") or ()), sorted(license_ns.get("LICENSE_FREE_PAGES") or ()), sorted(license_ns.get("LICENSE_PREMIUM_PAGES") or ()))).encode("ascii")
+        expected_meta = hashlib.sha256(meta).hexdigest()
+        meta_node = next(node for node in ast.walk(tree) if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "_LICENSE_CORE_META_SHA256" for target in node.targets))
+        if ast.literal_eval(meta_node.value) != expected_meta:
+            errors.append("License policy metadata digest is stale.")
+    except Exception as exc:
+        errors.append(f"Could not verify embedded license integrity digests: {exc}")
     gui_smoke = (ROOT / "tools/windows_gui_smoke.py").read_text(encoding="utf-8")
     if "usb_test_pool = module.QThreadPool(window)" not in gui_smoke or "waitForDone(10000)" not in gui_smoke:
         errors.append("USB GUI smoke test must use an isolated worker pool and a 10-second CI-safe timeout.")

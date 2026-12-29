@@ -5,7 +5,7 @@ F7 — сбросить цвета, F8 — показать/скрыть окн�
 F11 — вернуть исходное разрешение, F10 — выход.
 """
 
-APP_VERSION = "2.2.2"
+APP_VERSION = "2.2.3"
 import ctypes
 import base64
 import hashlib
@@ -22678,6 +22678,94 @@ class LicenseManager:
         return index in LICENSE_FREE_PAGES or self.active
 
 
+# Runtime integrity snapshot for the offline license verifier.
+_LICENSE_CORE_SHA256 = {
+    'validate_license_key': 'b6d2c5110b155e116842815f3c82de9670d7dbd066995615a06b88aa76914abd',
+    '_license_verify_signature': '3cd6a3e3cbf870413801a227def093c60d29f198121c2741f2a5a9b115ea2ee0',
+    '_license_b64decode': '0ec5daebb01c6ce40ac921f49cc3b539ead519149dd43185bbbab02647aa1ae3',
+    '_license_device_code': 'eae49525428629f83998029158142f33d5998cab653b80322586c0bf24bf820d',
+    '_license_expiry_text': 'fa509360a72e9351e9b02c385d0c04325b9e193e3034974a03db5492cb6d9554',
+    '_license_dpapi': '1deaed312b61c2619fa1067f4f9ec035a140c70f4a125067bc95546d5078d7b9',
+    '_license_save_state': '50b272eeb71379a5a58630f24cace2fc9a458a37d9c46cba438e04c2c142e85b',
+    '_license_load_state': '8efbbe369424586dfd866b0a16d062302412127c01c83e016ebdfb0942da304d',
+    '_license_used_ids': '5796640f33693fe00910bf56a28c7a9be07e668cfb55be491051a3b04eccb54b',
+    '_license_mark_used': '0aac9509a711de166ab05d5a996d8dbcf5febadff7ff5400f6ae25e16840189d',
+    '_license_write_expired_flag': '3b9bfbc7cf73a6f7c329951c49f02ee183f4a046aa35f4ca43e0c42adce30c6d',
+    '_license_is_expiry_error': 'bda9b8b144dc8a6d25aa8b867c3f9f42d71deda982a285576b5520fdf7e57483',
+    'LicenseManager.__init__': '03bb5357474aeedda250b9333613b68e3cbffbdf81f103976cf2048e9beefd8d',
+    'LicenseManager.active': 'e287e2087b0f1c7d6cc9cd5ed89ec50f41f3199ecd3798a205fa77ed49201355',
+    'LicenseManager.clear': '47801413d724718391dfb130a557e9c628c6d9f0cbe7cfcbdf94ca705289bfb4',
+    'LicenseManager._mark_expired': '49225a7919a9be4cf2b3936c8c4db4c41786e59b44d62192bb540c62f61ae368',
+    'LicenseManager.acknowledge_expiration': '50835d2aa5219f82cea0323a61f1e9c1894e8e497f8baf9bbbd95a2cd543ecae',
+    'LicenseManager.refresh': '469b9df59c143a7f9ff17dba28cca62a99dc01e912ae461c2d00fe1519a584d3',
+    'LicenseManager.activate': '10021e34b456e32dfa462bb4598b314f32cf7e30abdee30edc8e90d45c3f2a23',
+    'LicenseManager.check_periodic': '3cd408eedad6debbafe17aa61eedbef19fe2f2a4e01e88f0346992d0c5c54f54',
+    'LicenseManager.page_allowed': '18524b83a52eafc1ef91e569c80a204da8257b9cbef6e681f21659e31f3d34df',
+}
+_LICENSE_CORE_META_SHA256 = '49eae617cf796e81d2f5705109b500dd92b671df63b80308580a95e28e3e484a'
+
+_LICENSE_TRUSTED_FUNCS = {
+    "validate_license_key": validate_license_key,
+    "_license_verify_signature": _license_verify_signature,
+    "_license_b64decode": _license_b64decode,
+    "_license_device_code": _license_device_code,
+    "_license_expiry_text": _license_expiry_text,
+    "_license_dpapi": _license_dpapi,
+    "_license_save_state": _license_save_state,
+    "_license_load_state": _license_load_state,
+    "_license_used_ids": _license_used_ids,
+    "_license_mark_used": _license_mark_used,
+    "_license_write_expired_flag": _license_write_expired_flag,
+    "_license_is_expiry_error": _license_is_expiry_error,
+}
+_LICENSE_TRUSTED_METHODS = {
+    "__init__": LicenseManager.__init__,
+    "active": LicenseManager.active,
+    "clear": LicenseManager.clear,
+    "_mark_expired": LicenseManager._mark_expired,
+    "acknowledge_expiration": LicenseManager.acknowledge_expiration,
+    "refresh": LicenseManager.refresh,
+    "activate": LicenseManager.activate,
+    "check_periodic": LicenseManager.check_periodic,
+    "page_allowed": LicenseManager.page_allowed,
+}
+_LICENSE_TRUSTED_CLASS = LicenseManager
+
+def _license_core_intact():
+    """Проверяет неизменность функций и политики проверки лицензий."""
+    try:
+        g = globals()
+        for name, original in _LICENSE_TRUSTED_FUNCS.items():
+            current = g.get(name)
+            if current is not original or not hasattr(current, "__code__"):
+                return False
+            if hashlib.sha256(current.__code__.co_code).hexdigest() != _LICENSE_CORE_SHA256[name]:
+                return False
+        if g.get("LicenseManager") is not _LICENSE_TRUSTED_CLASS:
+            return False
+        for name, original in _LICENSE_TRUSTED_METHODS.items():
+            current = getattr(_LICENSE_TRUSTED_CLASS, name, None)
+            if current is not original:
+                return False
+            target = current.fget if isinstance(current, property) else current
+            if not hasattr(target, "__code__"):
+                return False
+            if hashlib.sha256(target.__code__.co_code).hexdigest() != _LICENSE_CORE_SHA256["LicenseManager." + name]:
+                return False
+        meta = repr((
+            g.get("LICENSE_PUBLIC_N"),
+            g.get("LICENSE_PUBLIC_E"),
+            g.get("_LICENSE_SHA256_DER").hex(),
+            tuple(g.get("LICENSE_FEATURES") or ()),
+            sorted(g.get("LICENSE_FREE_PAGES") or ()),
+            sorted(g.get("LICENSE_PREMIUM_PAGES") or ()),
+        )).encode("ascii")
+        return hashlib.sha256(meta).hexdigest() == _LICENSE_CORE_META_SHA256
+    except Exception:
+        return False
+
+
+
 # One-time, non-destructive migration from older builds that stored user data
 # beside the .pyw/EXE (which may now be read-only or moved to another folder).
 for _state_name in ("crosshair_config.json", "other_tools_config.json", "rob_run_affinity_backup.json", "bios_checklist_progress.json", "input_lag_backup.json", "usb_affinity_backup.json"):
@@ -27953,6 +28041,8 @@ class Window(QWidget):
             self.license_message.setText(message)
 
     def _periodic_license_check(self):
+        if not _license_core_intact():
+            os._exit(0)
         was_active = self.license_manager.active
         is_active = self.license_manager.check_periodic() if was_active else False
         if was_active and not is_active:
@@ -28713,6 +28803,8 @@ class Window(QWidget):
         self.banner.update()
 
     def on_tab(self, i):
+        if not _license_core_intact():
+            os._exit(0)
         if self.license_manager.active:
             was_active = self.license_manager.active
             now_active = self.license_manager.check_periodic()
@@ -31171,6 +31263,8 @@ def _maybe_rescale():
 
 
 def main():
+    if not _license_core_intact():
+        os._exit(0)
     if len(sys.argv) > 5 and sys.argv[1] == "--devopt-admin":
         _devopt_admin(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1")
         sys.exit(0)
