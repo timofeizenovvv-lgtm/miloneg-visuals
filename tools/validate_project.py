@@ -45,6 +45,7 @@ required = [
     "tests/test_process_affinity.py",
     "tools/windows_affinity_smoke.py",
     "tools/windows_gui_smoke.py",
+    "tools/refresh_license_integrity.py",
     "Setup_MILONEG_VISUALS.iss.template",
     ".github/workflows/build-release.yml",
 ]
@@ -87,6 +88,7 @@ try:
         "python -m unittest discover -s tests -v",
         "python tools/windows_affinity_smoke.py",
         "python tools/windows_gui_smoke.py",
+        "python tools/refresh_license_integrity.py",
         "--hidden-import','process_affinity'",
         "--contents-directory','_internal'",
     ):

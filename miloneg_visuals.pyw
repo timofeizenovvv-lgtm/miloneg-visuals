@@ -5,7 +5,7 @@ F7 — сбросить цвета, F8 — показать/скрыть окн�
 F11 — вернуть исходное разрешение, F10 — выход.
 """
 
-APP_VERSION = "2.2.3"
+APP_VERSION = "2.2.4"
 import ctypes
 import base64
 import hashlib
@@ -22680,27 +22680,27 @@ class LicenseManager:
 
 # Runtime integrity snapshot for the offline license verifier.
 _LICENSE_CORE_SHA256 = {
-    'validate_license_key': 'b6d2c5110b155e116842815f3c82de9670d7dbd066995615a06b88aa76914abd',
-    '_license_verify_signature': '3cd6a3e3cbf870413801a227def093c60d29f198121c2741f2a5a9b115ea2ee0',
-    '_license_b64decode': '0ec5daebb01c6ce40ac921f49cc3b539ead519149dd43185bbbab02647aa1ae3',
-    '_license_device_code': 'eae49525428629f83998029158142f33d5998cab653b80322586c0bf24bf820d',
-    '_license_expiry_text': 'fa509360a72e9351e9b02c385d0c04325b9e193e3034974a03db5492cb6d9554',
-    '_license_dpapi': '1deaed312b61c2619fa1067f4f9ec035a140c70f4a125067bc95546d5078d7b9',
-    '_license_save_state': '50b272eeb71379a5a58630f24cace2fc9a458a37d9c46cba438e04c2c142e85b',
-    '_license_load_state': '8efbbe369424586dfd866b0a16d062302412127c01c83e016ebdfb0942da304d',
-    '_license_used_ids': '5796640f33693fe00910bf56a28c7a9be07e668cfb55be491051a3b04eccb54b',
-    '_license_mark_used': '0aac9509a711de166ab05d5a996d8dbcf5febadff7ff5400f6ae25e16840189d',
-    '_license_write_expired_flag': '3b9bfbc7cf73a6f7c329951c49f02ee183f4a046aa35f4ca43e0c42adce30c6d',
-    '_license_is_expiry_error': 'bda9b8b144dc8a6d25aa8b867c3f9f42d71deda982a285576b5520fdf7e57483',
     'LicenseManager.__init__': '03bb5357474aeedda250b9333613b68e3cbffbdf81f103976cf2048e9beefd8d',
-    'LicenseManager.active': 'e287e2087b0f1c7d6cc9cd5ed89ec50f41f3199ecd3798a205fa77ed49201355',
-    'LicenseManager.clear': '47801413d724718391dfb130a557e9c628c6d9f0cbe7cfcbdf94ca705289bfb4',
     'LicenseManager._mark_expired': '49225a7919a9be4cf2b3936c8c4db4c41786e59b44d62192bb540c62f61ae368',
     'LicenseManager.acknowledge_expiration': '50835d2aa5219f82cea0323a61f1e9c1894e8e497f8baf9bbbd95a2cd543ecae',
-    'LicenseManager.refresh': '469b9df59c143a7f9ff17dba28cca62a99dc01e912ae461c2d00fe1519a584d3',
     'LicenseManager.activate': '10021e34b456e32dfa462bb4598b314f32cf7e30abdee30edc8e90d45c3f2a23',
+    'LicenseManager.active': 'e287e2087b0f1c7d6cc9cd5ed89ec50f41f3199ecd3798a205fa77ed49201355',
     'LicenseManager.check_periodic': '3cd408eedad6debbafe17aa61eedbef19fe2f2a4e01e88f0346992d0c5c54f54',
+    'LicenseManager.clear': '47801413d724718391dfb130a557e9c628c6d9f0cbe7cfcbdf94ca705289bfb4',
     'LicenseManager.page_allowed': '18524b83a52eafc1ef91e569c80a204da8257b9cbef6e681f21659e31f3d34df',
+    'LicenseManager.refresh': '469b9df59c143a7f9ff17dba28cca62a99dc01e912ae461c2d00fe1519a584d3',
+    '_license_b64decode': '0ec5daebb01c6ce40ac921f49cc3b539ead519149dd43185bbbab02647aa1ae3',
+    '_license_device_code': 'eae49525428629f83998029158142f33d5998cab653b80322586c0bf24bf820d',
+    '_license_dpapi': '1deaed312b61c2619fa1067f4f9ec035a140c70f4a125067bc95546d5078d7b9',
+    '_license_expiry_text': 'fa509360a72e9351e9b02c385d0c04325b9e193e3034974a03db5492cb6d9554',
+    '_license_is_expiry_error': 'bda9b8b144dc8a6d25aa8b867c3f9f42d71deda982a285576b5520fdf7e57483',
+    '_license_load_state': '8efbbe369424586dfd866b0a16d062302412127c01c83e016ebdfb0942da304d',
+    '_license_mark_used': '0aac9509a711de166ab05d5a996d8dbcf5febadff7ff5400f6ae25e16840189d',
+    '_license_save_state': '50b272eeb71379a5a58630f24cace2fc9a458a37d9c46cba438e04c2c142e85b',
+    '_license_used_ids': '5796640f33693fe00910bf56a28c7a9be07e668cfb55be491051a3b04eccb54b',
+    '_license_verify_signature': '3cd6a3e3cbf870413801a227def093c60d29f198121c2741f2a5a9b115ea2ee0',
+    '_license_write_expired_flag': '3b9bfbc7cf73a6f7c329951c49f02ee183f4a046aa35f4ca43e0c42adce30c6d',
+    'validate_license_key': 'b6d2c5110b155e116842815f3c82de9670d7dbd066995615a06b88aa76914abd',
 }
 _LICENSE_CORE_META_SHA256 = '49eae617cf796e81d2f5705109b500dd92b671df63b80308580a95e28e3e484a'
 

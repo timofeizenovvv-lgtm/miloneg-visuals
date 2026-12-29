@@ -1,4 +1,4 @@
-# MILONEG VISUALS — GitHub-ready project 2.2.3
+# MILONEG VISUALS — GitHub-ready project 2.2.4
 
 Этот архив подготовлен для замены файлов в корне существующего GitHub-репозитория `miloneg-visuals`.
 
@@ -6,7 +6,7 @@
 
 `miloneg_visuals.pyw` основан на последнем загруженном пользователем `miloneg_visuals (9).pyw`. Сохранены исходные разделы, обработчики, горячие клавиши F7–F11 и системные инструменты. Добавлены отдельная вкладка «Процессы» (GAMESET), проверяемое process affinity для отдельных игр, выбор файла `settings_steam_*.dat` в настройках ROB RUN и фоновое сканирование USB-контроллеров.
 
-## Навигация 2.2.3
+## Навигация 2.2.4
 
 Заголовок системной группы сокращён до «ОПТИМИЗАЦИЯ». Внутри неё визуальный порядок: Оптимизация ROB RUN → Оптимизация ПК → Оптимизация устройств → Оптимизация BIOS → Звук → Прочее → Процессы. Внутренние индексы сохранены: Аккаунт — 10, Процессы — 11.
 
@@ -22,7 +22,7 @@
 - `requirements-build.txt` — зависимости для GitHub Actions / PyInstaller.
 - `.github/workflows/build-release.yml` — автоматическая сборка Windows EXE и Setup при создании тега `v*`.
 - `Setup_MILONEG_VISUALS.iss.template` — онлайн-установщик. Для ZIP используется `ArchiveExtraction=full`.
-- `version_info.txt` — версия Windows-файла 2.2.3.
+- `version_info.txt` — версия Windows-файла 2.2.4.
 - `tools/validate_project.py` — статические проверки перед сборкой.
 
 ## Загрузка в существующий репозиторий
@@ -31,7 +31,7 @@
 2. Распакуйте этот ZIP **в корень локального репозитория** `miloneg-visuals`, соглашаясь на замену одноимённых файлов.
 3. Не удаляйте скрытую папку `.git`.
 4. Откройте GitHub Desktop, проверьте список Changes, создайте commit и нажмите Push origin.
-5. На GitHub создайте Release с тегом `v2.2.3`, Target `main`.
+5. На GitHub создайте Release с тегом `v2.2.4`, Target `main`.
 6. GitHub Actions проверит исходник и ресурсы, выполнит unit-тесты, Windows affinity smoke и GUI smoke, соберёт `milonegvisuals.exe` в onedir-папке, проверит корневую структуру ZIP, соберёт `milonegvisuals_Setup.exe` и прикрепит оба файла к Release.
 7. Используйте Setup только после успешной зелёной сборки Actions.
 
@@ -49,7 +49,7 @@ pythonw.exe .\miloneg_visuals.pyw
 ## Статическая проверка
 
 ```powershell
-python tools\validate_project.py 2.2.3
+python tools\validate_project.py 2.2.4
 python -m py_compile miloneg_visuals.pyw
 ```
 
