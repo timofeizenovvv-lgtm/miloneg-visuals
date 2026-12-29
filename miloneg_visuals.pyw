@@ -5,7 +5,7 @@ F7 — сбросить цвета, F8 — показать/скрыть окн�
 F11 — вернуть исходное разрешение, F10 — выход.
 """
 
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.2.2"
 import ctypes
 import base64
 import hashlib
@@ -29301,15 +29301,24 @@ class Window(QWidget):
         gv = QVBoxLayout(games_card); gv.setContentsMargins(16, 13, 16, 13); gv.setSpacing(8)
         games_head = QHBoxLayout()
         games_head.addWidget(lbl("ИГРЫ", 9, QFont.Bold, HEAD))
-        self.proc_games_count = lbl("0", 8, QFont.Bold, MUTED)
+        self.proc_games_count = lbl("ИГРЫ · 0", 8, QFont.Bold, MUTED)
         games_head.addWidget(self.proc_games_count)
-        games_head.addWidget(lbl("Добавь EXE игры — профиль будет применяться только к ней.", 8, QFont.Normal, MUTED, True), 1)
-        self.proc_add_game_btn = Btn("＋ Добавить игру", "ghost", 34, 8.2)
-        self.proc_refresh_btn = Btn("↻ Обновить", "ghost", 34, 8.2)
+        games_head.addStretch(1)
+        gv.addLayout(games_head)
+        # Keep the add-game action on its own full-width row: the old compact
+        # header could squeeze the button out on narrow windows / scaled displays.
+        games_actions = QHBoxLayout(); games_actions.setSpacing(8)
+        self.proc_add_game_btn = Btn("＋  ДОБАВИТЬ ИГРУ (.EXE)", "primary", 42, 9.0, QFont.Bold)
+        self.proc_add_game_btn.setObjectName("processAddGameButton")
+        self.proc_add_game_btn.setMinimumWidth(220)
+        self.proc_refresh_btn = Btn("↻ Обновить", "ghost", 42, 8.2)
+        self.proc_refresh_btn.setMinimumWidth(116)
         self.proc_add_game_btn.clicked.connect(self._process_add_game)
         self.proc_refresh_btn.clicked.connect(self._process_refresh_now)
-        games_head.addWidget(self.proc_add_game_btn); games_head.addWidget(self.proc_refresh_btn)
-        gv.addLayout(games_head)
+        games_actions.addWidget(self.proc_add_game_btn, 1)
+        games_actions.addWidget(self.proc_refresh_btn, 0)
+        gv.addLayout(games_actions)
+        gv.addWidget(lbl("Выбери EXE-файл игры. Для каждой добавленной игры можно сохранить отдельный профиль CPU.", 8, QFont.Normal, MUTED, True))
         self.process_games_scroll = QScrollArea(); self.process_games_scroll.setWidgetResizable(True)
         self.process_games_scroll.setFrameShape(QFrame.NoFrame); self.process_games_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.process_games_scroll.setMaximumHeight(188)
@@ -29516,11 +29525,23 @@ class Window(QWidget):
             self._process_poll()
 
     def _process_add_game(self):
-        start = str(Path(USER_HOME_PATH))
-        selected, _ = QFileDialog.getOpenFileName(self, "Добавить исполняемый файл игры", start, "Игры Windows (*.exe);;Все файлы (*.*)")
+        # Use a valid starting folder on every Windows account; never assume
+        # that a configured home path still exists or is accessible.
+        start_path = Path(str(USER_HOME_PATH)).expanduser()
+        if not start_path.is_dir():
+            start_path = Path.home()
+        if not start_path.is_dir():
+            start_path = Path.cwd()
+        selected, _ = QFileDialog.getOpenFileName(
+            self, "Добавить исполняемый файл игры", str(start_path),
+            "Исполняемые файлы Windows (*.exe);;Все файлы (*.*)"
+        )
         if not selected:
             return
-        path = os.path.abspath(selected)
+        path = os.path.abspath(os.path.expanduser(selected))
+        if not os.path.isfile(path):
+            self.process_status.setText("Выбранный EXE-файл не найден. Выбери существующий файл игры.")
+            return
         if any(g.get("path", "").casefold() == path.casefold() for g in self.process_config.get("games", [])):
             self.process_status.setText("Эта игра уже добавлена."); return
         group = self._process_selected_group() if self._process_topology else 0

@@ -99,6 +99,9 @@ if source and tree:
     expected_structure = {
         "GAMESET page": "def build_processes_page(self):",
         "GAMESET navigation entry": "\"Процессы\"",
+        "visible add-game button": 'self.proc_add_game_btn = Btn("＋  ДОБАВИТЬ ИГРУ (.EXE)", "primary"',
+        "add-game button dedicated action row": "games_actions.addWidget(self.proc_add_game_btn, 1)",
+        "add-game dialog handler": "def _process_add_game(self):",
         "per-game process profile": "PROCESS_PROFILES_PATH",
         "process affinity helper": "import process_affinity",
         "ROB RUN file picker": "getOpenFileName(\n            self, \"Выбери файл настроек ROB RUN\"",
